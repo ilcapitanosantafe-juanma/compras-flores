@@ -17,7 +17,7 @@ function load() {
   return emptyState();
 }
 var storageOk = true;
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (err) { storageOk = false; } }
+function save() { if (typeof SIM !== "undefined" && SIM.on) return; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (err) { storageOk = false; } }
 
 // ---------- utilidades ----------
 function $(id) { return document.getElementById(id); }
@@ -234,7 +234,7 @@ function updateMeMarker() {
   var r = Math.min(ui.gps.acc || 0, 200);
   if (!meAcc) meAcc = L.circle(ll, { radius: r, color: "#1a73e8", weight: 1, fillOpacity: 0.12, interactive: false }).addTo(map);
   else { meAcc.setLatLng(ll); meAcc.setRadius(r); }
-  if (ui.follow && ui.gpsOn) { var z = Math.max(map.getZoom(), 18); map.setView(ll, z, { animate: true }); }
+  if (ui.follow && ui.gpsOn && (SIM.on || nearZone(ui.gps))) { var z = Math.max(map.getZoom(), 18); map.setView(ll, z, { animate: true }); }
 }
 function flyTo(s) { map.setView([s.lat, s.lng], Math.max(map.getZoom(), 17), { animate: true }); }
 
@@ -330,10 +330,10 @@ function idbDo(mode, fn) {
     });
   });
 }
-function remLoad() { return idbDo("readonly", function (st) { return st.getAll(); }).then(function (all) { R.list = (all || []).sort(function (a, b) { return a.t - b.t; }); }, function () { R.list = []; }); }
-function remPut(rec) { return idbDo("readwrite", function (st) { st.put(rec); }); }
-function remDelete(id) { return idbDo("readwrite", function (st) { st.delete(id); }).then(function () { if (R.urls[id]) { URL.revokeObjectURL(R.urls[id]); delete R.urls[id]; } }); }
-function remClear() { return idbDo("readwrite", function (st) { st.clear(); }); }
+function remLoad() { if (SIM.on) return Promise.resolve(); return idbDo("readonly", function (st) { return st.getAll(); }).then(function (all) { R.list = (all || []).sort(function (a, b) { return a.t - b.t; }); }, function () { R.list = []; }); }
+function remPut(rec) { if (SIM.on) { R.list.push(rec); R.list.sort(function (a, b) { return a.t - b.t; }); return Promise.resolve(); } return idbDo("readwrite", function (st) { st.put(rec); }); }
+function remDelete(id) { if (SIM.on) { R.list = R.list.filter(function (r) { return r.id !== id; }); if (R.urls[id]) { URL.revokeObjectURL(R.urls[id]); delete R.urls[id]; } return Promise.resolve(); } return idbDo("readwrite", function (st) { st.delete(id); }).then(function () { if (R.urls[id]) { URL.revokeObjectURL(R.urls[id]); delete R.urls[id]; } }); }
+function remClear() { if (SIM.on) { R.list = []; return Promise.resolve(); } return idbDo("readwrite", function (st) { st.clear(); }); }
 function remUrl(r) { if (!R.urls[r.id]) R.urls[r.id] = URL.createObjectURL(r.blob); return R.urls[r.id]; }
 function remFor(purchaseId) { return R.list.filter(function (r) { return r.purchaseId === purchaseId; }); }
 function remLoose() { return R.list.filter(function (r) { return !r.purchaseId || !S.purchases.some(function (p) { return p.id === r.purchaseId; }); }); }
@@ -479,6 +479,96 @@ function zipDownload(files) {
   render();
 }
 
+
+// ---------- modo prueba: recorrido simulado desde el estacionamiento ----------
+var SIM = { on: false, speed: 5, timer: null, last: 0, backup: null, backupR: null, path: null, target: null, walk: 0, waitUntil: 0 };
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
+function startSim() {
+  if (SIM.on) return;
+  SIM.backup = clone(S); SIM.backupR = R.list.slice();
+  SIM.on = true;
+  if (ui.watchId !== null) { navigator.geolocation.clearWatch(ui.watchId); ui.watchId = null; }
+  ui.gpsOn = true; ui.follow = true; ui.gpsErr = ""; ui.focusId = null; ui.arrived = null; ui.notified = null; ui.backToCar = false; ui.msg = ""; ui.tab = "ahora";
+  $("centerBtn").hidden = true;
+  var pk = parking();
+  ui.gps = { lat: pk.lat, lng: pk.lng, acc: 5, t: Date.now(), sim: true };
+  SIM.path = null; SIM.target = null; SIM.walk = 0; SIM.waitUntil = 0;
+  $("simBar").hidden = false; document.body.classList.add("sim");
+  showTab(); recompute(true); drawMap(false); updateMeMarker(); render();
+  SIM.last = Date.now();
+  if (SIM.timer) clearInterval(SIM.timer);
+  SIM.timer = setInterval(simTick, 500);
+  try { if (navigator.wakeLock) navigator.wakeLock.request("screen").then(function (w) { ui.wake = w; }).catch(function () {}); } catch (e) {}
+}
+function exitSim() {
+  if (!SIM.on) return;
+  if (SIM.timer) clearInterval(SIM.timer);
+  SIM.timer = null; SIM.on = false;
+  S = SIM.backup || S; SIM.backup = null;
+  R.list = SIM.backupR || []; SIM.backupR = null;
+  $("simBar").hidden = true; document.body.classList.remove("sim");
+  ui.gpsOn = false; ui.gps = null; ui.arrived = null; ui.notified = null; ui.focusId = null; ui.backToCar = false;
+  ui.msg = "Saliste de la prueba. Tus datos reales están como antes.";
+  try { if (ui.wake) ui.wake.release(); } catch (e) {}
+  ui.wake = null;
+  updateMeMarker(); recompute(true); drawMap(false);
+  farFitKey = ""; if (!SIM.on) fitFar();
+  showTab();
+  startGps(); // vuelve a leer el GPS real
+}
+function simTarget() {
+  if (ui.backToCar) return { id: "__auto", lat: parking().lat, lng: parking().lng };
+  return nextStop();
+}
+function simBuildPath(t) {
+  var wp = walkPath(ui.gps, t);
+  var pts = wp.pts.map(fromXY);
+  if (pts.length < 2) pts = [{ lat: ui.gps.lat, lng: ui.gps.lng }, { lat: t.lat, lng: t.lng }];
+  var cum = [0];
+  for (var i = 1; i < pts.length; i++) cum.push(cum[i - 1] + euclid(pts[i - 1], pts[i]));
+  SIM.path = { pts: pts, cum: cum, len: cum[cum.length - 1] }; SIM.walk = 0; SIM.target = t.id;
+}
+function simPointAt(d) {
+  var P = SIM.path;
+  for (var i = 1; i < P.pts.length; i++) {
+    if (P.cum[i] >= d) {
+      var seg = P.cum[i] - P.cum[i - 1], f = seg > 0 ? (d - P.cum[i - 1]) / seg : 0;
+      return { lat: P.pts[i - 1].lat + (P.pts[i].lat - P.pts[i - 1].lat) * f, lng: P.pts[i - 1].lng + (P.pts[i].lng - P.pts[i - 1].lng) * f };
+    }
+  }
+  return P.pts[P.pts.length - 1];
+}
+function simTick() {
+  if (!SIM.on) return;
+  var now = Date.now(), dt = Math.min(2, (now - SIM.last) / 1000); SIM.last = now;
+  var t = simTarget();
+  if (!t || !ui.gps) return;
+  if (now < SIM.waitUntil) return;
+  // llegó: espera a que marque Compré / No encontré
+  if (!ui.backToCar && ui.arrived === t.id) return;
+  if (!SIM.path || SIM.target !== t.id) simBuildPath(t);
+  SIM.walk += 1.3 * SIM.speed * dt;
+  var p = simPointAt(SIM.walk);
+  // al final del camino queda parado en el local
+  if (SIM.walk >= SIM.path.len) p = { lat: t.lat, lng: t.lng };
+  ui.gps = { lat: p.lat, lng: p.lng, acc: 5, t: now, sim: true };
+  refresh(true);
+}
+function setSimSpeed(x) { SIM.speed = x; render(); }
+
+// Lejos de Flores: mostrar la ruta desde el estacionamiento y encuadrarla.
+var farFitKey = "";
+function fitFar() {
+  if (!map || SIM.on || !ui.gps || nearZone(ui.gps)) { if (!ui.gps || (ui.gps && nearZone(ui.gps))) farFitKey = ""; return; }
+  var key = cache.route.map(function (s) { return s.id; }).join(",") + "|" + (ui.backToCar ? "car" : "");
+  if (key === farFitKey) return;
+  farFitKey = key;
+  var pk = parking();
+  var pts = [[pk.lat, pk.lng]].concat(cache.route.map(function (s) { return [s.lat, s.lng]; }));
+  if (pts.length < 2) pts = pts.concat(stores().map(function (s) { return [s.lat, s.lng]; }));
+  map.fitBounds(pts, { padding: [28, 28] });
+}
+
 // ---------- acciones ----------
 function setStatus(id, s) { S.status[id] = { s: s, t: Date.now() }; save(); ui.focusId = null; ui.arrived = null; ui.notified = null; }
 function doNotFound() { var f = focusStore(); if (!f) return; setStatus(f.id, "notfound"); ui.msg = "Anotado: no encontraste en " + f.nombre + ". Ruta recalculada."; refresh(); }
@@ -557,11 +647,12 @@ function legendHtml() {
 }
 function renderAhora() {
   var f = focusStore(), r = cache.route, h = "";
-  var gpsBtn = ui.gpsOn ? "<button class='big quiet' data-act='gpsOff'>Detener GPS</button>" : "<button class='big' data-act='gpsOn'>Iniciar GPS</button>";
+  var gpsBtn = SIM.on ? "" : ui.gpsOn ? "<button class='big quiet' data-act='gpsOff'>Detener GPS</button>" : "<button class='big' data-act='gpsOn'>Iniciar GPS</button>";
   h += gpsBtn;
   if (ui.gpsErr) h += "<div class='card err'><p>" + esc(ui.gpsErr) + "</p></div>";
   if (ui.gpsOn && !ui.gps && !ui.gpsErr) h += "<div class='card'><p>Buscando tu ubicación… Si Chrome pregunta, tocá Permitir.</p></div>";
-  if (ui.gps && !nearZone(ui.gps)) h += "<div class='card warn'><p>Estás lejos de Flores (" + metersLabel(euclid(ui.gps, parking())) + "). La ruta sale del estacionamiento hasta que llegues.</p></div>";
+  if (!SIM.on && ui.gps && !nearZone(ui.gps)) h += "<div class='card warn'><p>Estás lejos de Flores (" + metersLabel(euclid(ui.gps, parking())) + "). En el mapa ves la ruta que sale del estacionamiento. Para probar el recorrido desde acá, tocá el botón de abajo.</p><button class='big' data-act='simOn'>Simular recorrido (prueba)</button></div>";
+  if (SIM.on) h += "<div class='card simcard'><p><b>Prueba:</b> el punto azul camina solo por las calles desde el estacionamiento. Cuando llegue, marcá Compré o No encontré y sigue. Lo que marques acá no se guarda.</p><div class='pair'><button class='small" + (SIM.speed === 1 ? " selon" : "") + "' data-act='simX1'>Velocidad normal</button><button class='small" + (SIM.speed === 5 ? " selon" : "") + "' data-act='simX5'>Velocidad x5</button></div><button class='big quiet' data-act='simOff'>Salir de la prueba</button></div>";
   if (ui.msg) h += "<div class='card ok'><p>" + esc(ui.msg) + "</p></div>";
   if (ui.backToCar && cache.start) {
     var cp = walkPath(cache.start, parking());
@@ -679,6 +770,7 @@ function refresh(fromGps) {
   if (fromGps) { checkArrival(); updateMeMarker(); }
   if (changed || !fromGps) drawMap(false); else drawMap(false);
   render();
+  fitFar();
   void lastDraw;
 }
 
@@ -692,6 +784,10 @@ document.addEventListener("click", function (e) {
   if (el.tagName === "INPUT" && act !== "cat") return;
   switch (act) {
     case "gpsOn": startGps(); break;
+    case "simOn": startSim(); break;
+    case "simOff": exitSim(); break;
+    case "simX1": setSimSpeed(1); break;
+    case "simX5": setSimSpeed(5); break;
     case "gpsOff": stopGps(); break;
     case "buy": openBuy(); break;
     case "buySave": saveBuy(); break;
