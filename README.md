@@ -65,6 +65,8 @@ con Overpass (consulta de `highway` caminable) y simplificar las líneas; pedír
 
 En **Gastos**, elegí un local y sacá una foto de los modelos o del remito, o subila de la galería. Tocá el nombre del local para ver, agregar o borrar fotos y anotar los montos. Las fotos viejas sin local se pueden ver y borrar en **Sin local**.
 
+La foto se guarda enseguida y después podés elegir una categoría, marcarla como **Remito** o dejarla sin marcar. Si subís varias, podés marcarlas de a una o usar la misma marca para las que faltan. Para cambiarla, tocá la marca o **¿Qué es?** debajo de la foto, o abrí la foto y usá el botón del visor.
+
 El total de cada local es el mayor entre el total del remito y la suma de las categorías. Si falta repartir plata, aparece como **Sin categoría**. Los montos se guardan mientras escribís. Si borrás un monto, las fotos quedan. **Otra categoría** permite anotar un gasto sin cambiar el recorrido. **Copiar resumen** incluye el total, las categorías y el detalle por local.
 
 Las fotos se achican en el celu (máximo 1600 px, JPEG) y se guardan solo ahí (IndexedDB). **Descargar fotos** las junta en un ZIP o abre el menú para compartir si el celu lo permite. Si borrás los datos del navegador o cambiás de celu, perdés el acceso a esas fotos.

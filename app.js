@@ -344,7 +344,7 @@ function checkArrival() {
 
 
 // ---------- remitos (fotos): se guardan en IndexedDB, solo en este celu ----------
-var R = { list: [], urls: {}, buy: [], target: null, view: null, busy: false };
+var R = { list: [], urls: {}, buy: [], target: null, view: null, mark: null, busy: false };
 function idbOpen() {
   return new Promise(function (res, rej) {
     if (!window.indexedDB) { rej(new Error("sin indexedDB")); return; }
@@ -403,24 +403,30 @@ function onFiles(inp) {
   if (target.kind === "loose" && !target.storeId) { ui.msg = "Elegí primero de qué local es la foto."; render(); return; }
   if (target.kind === "search") { compress(files[0]).then(function (c) { if (!c.blob) throw new Error("sin blob"); onSearchPhoto(c); }).catch(function () { B.msg = "No pude leer la foto. Probá de nuevo."; render(); }); return; }
   R.busy = true;
-  var chain = Promise.resolve(), added = 0, failed = 0;
+  var chain = Promise.resolve(), ids = [], failed = 0, local = ui.local;
+  var ask = target.kind === "local" || target.kind === "loose", state = S, sim = SIM.on;
   files.forEach(function (f) {
     chain = chain.then(function () { return compress(f); }).then(function (c) {
       if (!c.blob) throw new Error("sin blob");
       if (target.kind === "buy") { R.buy.push(c); return; }
-      return remPut({ id: "r" + newId(), purchaseId: target.kind === "purchase" ? target.purchaseId : null, storeId: target.storeId || null, blob: c.blob, thumb: c.thumb, w: c.w, h: c.h, t: Date.now() }).then(function () { added++; });
+      if (ask && (S !== state || SIM.on !== sim)) return;
+      var id = "r" + newId();
+      return remPut({ id: id, purchaseId: target.kind === "purchase" ? target.purchaseId : null, storeId: target.storeId || null, blob: c.blob, thumb: c.thumb, w: c.w, h: c.h, t: Date.now() }).then(function () { ids.push(id); });
     }).catch(function () { failed++; });
   });
   chain.then(function () { return remLoad(); }).then(function () {
     R.busy = false;
     if (target.kind === "buy") { renderBuyRems(); return; }
+    if (ask && (S !== state || SIM.on !== sim)) return;
     ui.msg = "";
+    var added = ids.length;
     if (added) {
       rememberLocal(target.storeId); save();
       ui.msg = (added === 1 ? "Foto guardada en " : added + " fotos guardadas en ") + localName(target.storeId) + ".";
     }
     if (failed) ui.msg += (added ? " " : "") + "No pude guardar " + (failed === 1 ? "una foto" : failed + " fotos") + ". Probá de nuevo.";
     render(true);
+    if (added && ask && ui.tab === "gastos" && ui.local === local && $("sheet").hidden) openMark(ids, 0);
   });
 }
 function remThumbHtml(r, url) {
@@ -429,7 +435,75 @@ function remThumbHtml(r, url) {
 function localThumbs(id) {
   var l = R.list.filter(function (r) { return (r.storeId || "") === id; });
   if (!l.length) return "";
-  return "<div class='thumbs'>" + l.map(function (r) { return remThumbHtml(r, remUrl({ id: r.id, blob: r.thumb || r.blob })); }).join("") + "</div>";
+  return "<div class='thumbs'>" + l.map(function (r) {
+    return "<div class='thumbwrap'>" + remThumbHtml(r, remUrl({ id: r.id, blob: r.thumb || r.blob })) +
+      "<button class='small remLabel' data-act='remMark' data-id='" + esc(r.id) + "'>" + esc(r.que || "¿Qué es?") + "</button></div>";
+  }).join("") + "</div>";
+}
+function saveMark(ids, que) {
+  if (SIM.on) {
+    R.list = R.list.map(function (r) {
+      if (ids.indexOf(r.id) < 0) return r;
+      var copy = {};
+      Object.keys(r).forEach(function (k) { copy[k] = r[k]; });
+      copy.que = que;
+      return copy;
+    });
+    return Promise.resolve();
+  }
+  return idbDo("readwrite", function (st) {
+    ids.forEach(function (id) {
+      var req = st.get(id);
+      req.onsuccess = function () {
+        var r = req.result;
+        if (!r) { st.transaction.abort(); return; }
+        r.que = que;
+        st.put(r);
+      };
+    });
+  });
+}
+function openMark(ids, i) {
+  var r = R.list.filter(function (x) { return x.id === ids[i]; })[0];
+  if (!r) { closeMark(); return; }
+  if (!R.mark && ui.local === null) history.pushState({ mark: true }, "");
+  R.mark = { ids: ids, i: i };
+  var sheet = $("sheet"), seen = Object.create(null), current = (r.que || "").toLowerCase();
+  var opts = allRubros().concat(["Remito", r.que]).filter(function (c) {
+    if (!c || seen[c.toLowerCase()]) return false;
+    seen[c.toLowerCase()] = true;
+    return true;
+  });
+  sheet.innerHTML = "<div class='box remBox' role='dialog' aria-modal='true' aria-label='¿Qué es esta foto?'>" +
+    "<div class='remHead'><img class='thumb' src='" + remUrl({ id: r.id, blob: r.thumb || r.blob }) + "' alt='Foto'>" +
+    "<div>" + (ids.length > 1 ? "Foto " + (i + 1) + " de " + ids.length : "") + "<h2>¿Qué es esta foto?</h2>" + esc(localName(r.storeId)) + "</div></div>" +
+    (i + 1 < ids.length ? "<label class='chk'><input type='checkbox' id='remAll'> Usar lo mismo para las que faltan</label>" : "") +
+    "<div class='remGrid'>" + opts.map(function (c) {
+      return "<button class='small' data-act='remSet' data-c='" + esc(c) + "' aria-pressed='" + (c.toLowerCase() === current) + "'>" + esc(c) + "</button>";
+    }).join("") + "</div><button class='big quiet' data-act='remCancel'>" + (r.que ? "Cancelar" : "Dejar sin marcar") + "</button></div>";
+  sheet.hidden = false;
+}
+function closeMark() {
+  if (!R.mark) return;
+  R.mark = null;
+  $("sheet").hidden = true;
+  $("sheet").innerHTML = "";
+  if (history.state && history.state.mark) history.back();
+}
+function chooseMark(que) {
+  var m = R.mark;
+  if (!m || m.saving) return;
+  m.saving = true;
+  var end = $("remAll") && $("remAll").checked ? m.ids.length : m.i + 1;
+  saveMark(m.ids.slice(m.i, end), que).then(remLoad).then(function () {
+    render(true);
+    if (R.mark !== m) return;
+    if (end < m.ids.length) openMark(m.ids, end);
+    else closeMark();
+  }, function () {
+    m.saving = false;
+    alert("No pude guardar la marca. Probá de nuevo.");
+  });
 }
 function remBtns(kind, id) {
   var cls = kind === "loose" ? "big quiet" : "small";
@@ -455,7 +529,8 @@ function openViewer(id) {
   R.full = URL.createObjectURL(r.blob);
   v.innerHTML = "<div class='vtop'><span>" + esc(localName(r.storeId)) + "</span><button class='small' data-act='remClose'>Cerrar</button></div>" +
     "<div class='vimg'><img src='" + R.full + "' alt='Foto'></div>" +
-    "<div class='vbot'><button class='big danger' data-act='remDel' data-id='" + esc(r.id) + "'>Borrar esta foto</button></div>";
+    "<div class='vbot'><button class='big quiet' data-act='remMark' data-id='" + esc(r.id) + "'>" +
+    (r.que ? esc(r.que) + " · Cambiar marca" : "Marcar foto") + "</button><button class='big danger' data-act='remDel' data-id='" + esc(r.id) + "'>Borrar esta foto</button></div>";
   v.hidden = false;
 }
 function closeViewer() { $("viewer").hidden = true; URL.revokeObjectURL(R.full); R.view = null; }
@@ -493,7 +568,7 @@ function safeName(s) { return String(s || "").normalize("NFD").replace(/[\u0300-
 function remFileName(r, i) {
   var p = r.purchaseId ? S.purchases.filter(function (x) { return x.id === r.purchaseId; })[0] : null;
   var d = new Date(r.t), pad = function (n) { return (n < 10 ? "0" : "") + n; };
-  return "foto-" + pad(i + 1) + "-" + safeName(localName(r.storeId)) + (p ? "-" + safeName(p.cat) : "") + "-" + pad(d.getDate()) + pad(d.getMonth() + 1) + "-" + pad(d.getHours()) + pad(d.getMinutes()) + ".jpg";
+  return "foto-" + pad(i + 1) + "-" + safeName(localName(r.storeId)) + (p ? "-" + safeName(p.cat) : "") + (r.que ? "-" + safeName(r.que) : "") + "-" + pad(d.getDate()) + pad(d.getMonth() + 1) + "-" + pad(d.getHours()) + pad(d.getMinutes()) + ".jpg";
 }
 function downloadBlob(blob, name) {
   var u = URL.createObjectURL(blob), a = document.createElement("a");
@@ -542,6 +617,7 @@ function startSim() {
 }
 function exitSim() {
   if (!SIM.on) return;
+  closeMark();
   if (SIM.timer) clearInterval(SIM.timer);
   SIM.timer = null; SIM.on = false;
   S = SIM.backup || S; SIM.backup = null;
@@ -1027,6 +1103,7 @@ function showLocal(id) {
   render(true); $("panel").scrollTop = 0;
 }
 window.addEventListener("popstate", function () {
+  if (R.mark) { closeMark(); if (ui.local !== null) pushLocal(); return; }
   if (ui.local === null) return;
   if (R.view) { closeViewer(); pushLocal(); return; }
   showLocal(null);
@@ -1061,6 +1138,7 @@ function render(forceGastos) {
   var ms = $("manualSel"); if (ms) ms.addEventListener("change", function () { if (ms.value) setManual(ms.value); });
 }
 function showTab() {
+  closeMark();
   var enteringMap = ui.tab === "ahora" && !document.body.classList.contains("soloMapa");
   applyMapLayout();
   if (enteringMap && map) map.invalidateSize({pan:true, animate:false});
@@ -1114,6 +1192,9 @@ document.addEventListener("click", function (e) {
     case "remCam": pickFile(targetFromEl(el), true); break;
     case "remGal": pickFile(targetFromEl(el), false); break;
     case "buyRemDel": { var bi = Number(el.getAttribute("data-i")); var bc = R.buy.splice(bi, 1)[0]; if (bc && bc.tmpUrl) URL.revokeObjectURL(bc.tmpUrl); renderBuyRems(); break; }
+    case "remMark": if (R.view) closeViewer(); openMark([id], 0); break;
+    case "remSet": chooseMark(el.getAttribute("data-c")); break;
+    case "remCancel": closeMark(); break;
     case "remView": openViewer(id); break;
     case "remClose": closeViewer(); break;
     case "remDel": if (confirm("¿Borrar esta foto?")) remDelete(id).then(remLoad).then(function () { closeViewer(); ui.msg = ""; render(true); }); break;
@@ -1129,7 +1210,7 @@ document.addEventListener("click", function (e) {
     case "bAdd": bReadInputs(); addResultToRoute(id, Number(el.getAttribute("data-i"))); break;
     case "bDelJob": B.jobs = B.jobs.filter(function (j) { return j.id !== id; }); bSave(); render(); break;
     case "xDel": e.stopPropagation(); removeExtra(id); break;
-    case "reset": if (confirm("¿Borrar todas las compras, fotos y estados de este celu?")) { S = emptyState(); save(); ui.local = null; ui.edited = {}; ui.focusId = null; ui.msg = ""; remClear().then(remLoad, remLoad).then(function () { refresh(); }); } break;
+    case "reset": if (confirm("¿Borrar todas las compras, fotos y estados de este celu?")) { closeMark(); S = emptyState(); save(); ui.local = null; ui.edited = {}; ui.focusId = null; ui.msg = ""; remClear().then(remLoad, remLoad).then(function () { refresh(); }); } break;
   }
 });
 document.addEventListener("input", function (e) {
