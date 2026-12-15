@@ -1956,6 +1956,75 @@ function renderLocales() {
   h += "<button class='big danger' data-act='reset'>Borrar todo lo que cargué</button>";
   return h;
 }
+
+var TIMONKEY = "compras-flores-timon-v1";
+var TIMONHILO = "compras-flores-timon-hilo-v1";
+function loadTimonMsgs() {
+  try { var v = JSON.parse(localStorage.getItem(TIMONKEY) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+}
+function saveTimonMsgs(msgs) {
+  try { localStorage.setItem(TIMONKEY, JSON.stringify(msgs)); } catch (e) {}
+}
+function timonHilo() {
+  var id = "";
+  try { id = localStorage.getItem(TIMONHILO) || ""; } catch (e) {}
+  if (!/^[a-z0-9-]{8,80}$/i.test(id)) {
+    id = "h" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    try { localStorage.setItem(TIMONHILO, id); } catch (e) {}
+  }
+  return id;
+}
+function renderTimon() {
+  var msgs = loadTimonMsgs();
+  var h = "<div class='card'><h2>Hablar con Timón</h2><p class='muted'>Escribí o mandá una captura si querés un cambio o si pasó algo. La respuesta aparece acá.</p></div><div class='chatBox'>";
+  if (!msgs.length) h += "<p class='muted'>Todavía no hay mensajes.</p>";
+  msgs.forEach(function (m) {
+    h += "<div class='burbuja " + (m.de === "timon" ? "timon" : "yo") + "'>";
+    if (m.imagen) h += "<img class='chatImg' src='" + m.imagen + "' alt='Captura'>";
+    if (m.texto) h += esc(m.texto);
+    h += "<small>" + (m.de === "timon" ? "Timón" : "Vos") + "</small></div>";
+  });
+  h += "</div>";
+  if (ui.timonImg) h += "<div class='chatPreview'><img class='chatImg' src='" + ui.timonImg + "' alt='Captura elegida'><button type='button' class='small' data-act='timonDropImg'>Sacar captura</button></div>";
+  h += "<textarea id='timonTexto' placeholder='Escribile a Timón'></textarea>";
+  h += "<button class='big quiet' data-act='timonPick'>Mandar captura</button>";
+  h += "<button class='big' data-act='timonSend'>Enviar a Timón</button>";
+  h += "<input id='timonFile' type='file' accept='image/*' hidden>";
+  if (!B.codigo) h += "<div class='card warn'><p>Para que me llegue, poné el código de acceso. Es el mismo del buscador y queda en este celu.</p><input id='timonCodigo' type='password' autocomplete='off'><button class='big quiet' data-act='timonCode'>Guardar código</button></div>";
+  if (ui.timonMsg) h += "<p class='muted'>" + esc(ui.timonMsg) + "</p>";
+  return h;
+}
+function timonTraer() {
+  if (!B.codigo || ui.tab !== "timon") return;
+  fetch(serverUrl() + "/mensajes?hilo=" + encodeURIComponent(timonHilo()), { headers: { "X-Codigo": B.codigo } })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (j) {
+      if (!j || !Array.isArray(j.mensajes)) return;
+      saveTimonMsgs(j.mensajes);
+      if (ui.tab === "timon" && !(document.activeElement && document.activeElement.id === "timonTexto")) render();
+    }).catch(function () {});
+}
+function timonEnviar() {
+  var txt = $("timonTexto") ? $("timonTexto").value.trim() : "";
+  var img = ui.timonImg || "";
+  if (!txt && !img) { ui.timonMsg = "Escribí un mensaje o elegí una captura."; render(); return; }
+  if (!B.codigo) { ui.timonMsg = "Falta el código de acceso para que me llegue."; render(); return; }
+  ui.timonMsg = "Enviando…";
+  render();
+  fetch(serverUrl() + "/mensajes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Codigo": B.codigo },
+    body: JSON.stringify({ hilo: timonHilo(), texto: txt, imagen: img || undefined })
+  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+    .then(function (x) {
+      if (!x.ok) { ui.timonMsg = x.j && x.j.error === "codigo" ? "El código de acceso no es correcto." : "No se pudo enviar. Probá de nuevo."; render(); return; }
+      ui.timonImg = "";
+      if ($("timonTexto")) $("timonTexto").value = "";
+      ui.timonMsg = "Enviado. La respuesta aparece acá.";
+      timonTraer();
+      render();
+    }).catch(function () { ui.timonMsg = "Sin conexión. Probá de nuevo."; render(); });
+}
 function render(forceGastos) {
   paintGpsNote();
   updateTop();
@@ -1973,6 +2042,13 @@ function render(forceGastos) {
   var act = document.activeElement, typing = ui.tab === "buscar" && act && /^b(Nota|Codigo)$/.test(act.id || "");
   if (ui.tab === "buscar") bReadInputs();
   if (!typing) $("tab-buscar").innerHTML = ui.tab === "buscar" ? renderBuscar() : "";
+  var typingT = ui.tab === "timon" && document.activeElement && document.activeElement.id === "timonTexto";
+  var timonKeep = $("timonTexto") ? $("timonTexto").value : "";
+  if ($("tab-timon")) {
+    $("tab-timon").innerHTML = ui.tab === "timon" ? renderTimon() : "";
+    if ($("timonTexto") && timonKeep && !$("timonTexto").value) $("timonTexto").value = timonKeep;
+    if (typingT && $("timonTexto")) $("timonTexto").focus();
+  }
   $("panel").scrollTop = scroll;
   var ms = $("manualSel"); if (ms) ms.addEventListener("change", function () { if (ms.value) setManual(ms.value); });
   if (ui.tab === "gastos" && ui.local === null) refreshPhones();
@@ -1983,10 +2059,11 @@ function showTab() {
   applyMapLayout();
   if (enteringMap && map) map.invalidateSize({pan:true, animate:false});
   if (ui.tab === "buscar") { B.badge = false; paintBadge(); }
-  ["ahora", "gastos", "locales", "buscar"].forEach(function (t) { $("tab-" + t).hidden = t !== ui.tab; });
+  ["ahora", "gastos", "locales", "buscar", "timon"].forEach(function (t) { $("tab-" + t).hidden = t !== ui.tab; });
   Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === ui.tab); });
   render(true);
   paintDestBar();
+  if (ui.tab === "timon") timonTraer();
 }
 var lastDraw = 0;
 function refresh(fromGps) {
@@ -2199,6 +2276,15 @@ document.addEventListener("click", function (e) {
       elegirProxima(id);
       break;
     }
+    case "timonSend": timonEnviar(); break;
+    case "timonPick": { var inp = $("timonFile"); if (inp) { inp.value = ""; inp.click(); } break; }
+    case "timonDropImg": ui.timonImg = ""; render(); break;
+    case "timonCode": {
+      var cod = $("timonCodigo") ? $("timonCodigo").value.trim() : "";
+      if (!cod) break;
+      B.codigo = cod; bSave(); ui.timonMsg = ""; render(); timonTraer();
+      break;
+    }
     case "visitNo": $("sheet").hidden = true; break;
     case "retiro": openRetiroConfirm(id || ui.local); break;
     case "retiroOk": {
@@ -2251,6 +2337,16 @@ document.addEventListener("change", function (e) {
 });
 $("fileCam").addEventListener("change", function () { onFiles(this); });
 $("fileGal").addEventListener("change", function () { onFiles(this); });
+document.addEventListener("change", function (e) {
+  var el = e.target;
+  if (!el || el.id !== "timonFile" || !el.files || !el.files[0]) return;
+  compress(el.files[0]).then(function (out) {
+    var reader = new FileReader();
+    reader.onload = function () { ui.timonImg = String(reader.result || ""); ui.timonMsg = ""; render(); };
+    reader.readAsDataURL(out.blob);
+  }).catch(function () { ui.timonMsg = "No pude leer esa captura."; render(); });
+});
+
 $("centerBtn").addEventListener("click", function () { ui.follow = true; $("centerBtn").hidden = true; updateMeMarker(); });
 document.addEventListener("focusin", function (e) { if (e.target && e.target.id === "destSearch") renderDestResults(); });
 document.addEventListener("input", function (e) { if (e.target && e.target.id === "destSearch") renderDestResults(); });
