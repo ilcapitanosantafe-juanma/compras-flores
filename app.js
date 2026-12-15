@@ -911,10 +911,10 @@ function render() {
   $("tab-gastos").innerHTML = ui.tab === "gastos" ? renderGastos() : "";
   if (looseSel && $("looseStore")) $("looseStore").value = looseSel;
   $("tab-locales").innerHTML = ui.tab === "locales" ? renderLocales() : "";
-  var act = document.activeElement, actId = act && act.id && /^b(Nota|Codigo)$/.test(act.id) ? act.id : null, selS = act && actId ? act.selectionStart : null;
+  // Mientras escribe en el buscador no se redibuja (no cerrar el teclado); se actualiza al salir del campo.
+  var act = document.activeElement, typing = ui.tab === "buscar" && act && /^b(Nota|Codigo)$/.test(act.id || "");
   if (ui.tab === "buscar") bReadInputs();
-  $("tab-buscar").innerHTML = ui.tab === "buscar" ? renderBuscar() : "";
-  if (actId && $(actId)) { $(actId).focus(); try { $(actId).setSelectionRange(selS, selS); } catch (e) {} }
+  if (!typing) $("tab-buscar").innerHTML = ui.tab === "buscar" ? renderBuscar() : "";
   $("panel").scrollTop = scroll;
   var ms = $("manualSel"); if (ms) ms.addEventListener("change", function () { if (ms.value) setManual(ms.value); });
 }
@@ -981,6 +981,7 @@ document.addEventListener("click", function (e) {
 });
 document.addEventListener("input", function (e) { var t = e.target; if (t && t.id === "bNota") B.nota = t.value; else if (t && t.id === "bCodigo") B.codigoTmp = t.value; });
 document.addEventListener("change", function (e) { var t = e.target; if (t && t.id === "bRubro") B.rubro = t.value; });
+document.addEventListener("focusout", function (e) { var t = e.target; if (t && /^b(Nota|Codigo)$/.test(t.id || "")) setTimeout(function () { var a = document.activeElement; if (!(a && /^b(Nota|Codigo)$/.test(a.id || ""))) render(); }, 700); });
 $("fileCam").addEventListener("change", function () { onFiles(this); });
 $("fileGal").addEventListener("change", function () { onFiles(this); });
 $("centerBtn").addEventListener("click", function () { ui.follow = true; $("centerBtn").hidden = true; updateMeMarker(); });
