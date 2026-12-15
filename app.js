@@ -141,7 +141,26 @@ function storeById(id) { for (var i = 0; i < DATA.locales.length; i++) if (DATA.
 function rubros() { var r = DATA.rubros.concat(S.catsAdded).filter(function (c) { return S.catsRemoved.indexOf(c) < 0; }); return r; }
 function allRubros() { var r = rubros(); S.purchases.forEach(function (p) { if (r.indexOf(p.cat) < 0) r.push(p.cat); }); return r; }
 function stOf(id) { return S.status[id] ? S.status[id].s : "pending"; }
-function sigueEnRuta(id) { var s = stOf(id); return s === "pending" || s === "volver"; }
+function gastoHecho(id) {
+  var a = localAmounts(id);
+  return a.total > 0;
+}
+function gastoCuando(id) {
+  var t = ui.edited[id] || 0;
+  S.purchases.forEach(function (p) { if (p.storeId === id) t = Math.max(t, p.t || 0); });
+  var rec = S.gastosLocal[id];
+  if (rec && rec.t) t = Math.max(t, rec.t);
+  return t;
+}
+function sigueEnRuta(id) {
+  var s = stOf(id);
+  if (!(s === "pending" || s === "volver")) return false;
+  if (gastoHecho(id)) {
+    if (s === "volver" && S.status[id] && (S.status[id].t || 0) >= gastoCuando(id)) return true;
+    return false;
+  }
+  return true;
+}
 function missing() { return rubros().filter(function (c) { return !(S.catState[c] && S.catState[c].done); }); }
 function lookingFor(s) { var m = missing(); return (s.vende || []).filter(function (c) { return m.indexOf(c) >= 0; }); }
 function spentBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.amount; }, 0); }
@@ -250,11 +269,17 @@ function prioHtml() {
 function recompute(force) {
   var start = currentStart();
   var elig = stores().filter(function (s) { return sigueEnRuta(s.id) && lookingFor(s).length > 0; });
-  var key = [Math.round(toXY(start)[0] / 15), Math.round(toXY(start)[1] / 15), elig.map(function (s) { return s.id + ":" + storeRank(s); }).join(","), priorityCats().join(","), ui.backToCar ? "car" : "", DATA.locales.length].join("|");
+  var key = [start.src, start.id || "", elig.map(function (s) { return s.id + ":" + storeRank(s); }).join(","), priorityCats().join(","), ui.backToCar ? "car" : "", DATA.locales.length].join("|");
   cache.start = start;
-  if (!force && key === ui.lastRouteKey) return false;
-  ui.lastRouteKey = key;
-  cache.route = planByPriority(start, elig);
+  var same = !force && key === ui.lastRouteKey && cache.route.length;
+  if (!same) {
+    ui.lastRouteKey = key;
+    cache.route = planByPriority(start, elig);
+  } else {
+    var ids = {};
+    elig.forEach(function (s) { ids[s.id] = s; });
+    cache.route = cache.route.filter(function (s) { return ids[s.id]; }).map(function (s) { return ids[s.id]; });
+  }
   cache.navLegs = [];
   var prev = start;
   cache.route.forEach(function (s) { cache.navLegs.push(walkPath(prev, s)); prev = s; });
@@ -299,13 +324,21 @@ function drawMap(fit) {
   if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
   var pts = null;
   if (ui.backToCar && cache.start) { var cp = walkPath(cache.start, parking()); pts = cp.pts; }
-  else if (cache.navLegs.length) { pts = []; cache.navLegs.forEach(function (l) { pts = pts.concat(l.pts); }); }
+  else if (cache.navLegs.length) { pts = cache.navLegs[0].pts; }
   if (pts && pts.length > 1) {
-    routeLine = L.polyline(pts.map(function (q) { var p = fromXY(q); return [p.lat, p.lng]; }), { color: ui.backToCar ? "#1f4fa3" : "#1a73e8", weight: 5, opacity: 0.8, dashArray: "9 8" }).addTo(map);
+    map.getPane("overlayPane").style.zIndex = 650;
+    routeLine = L.polyline(pts.map(function (q) { var p = fromXY(q); return [p.lat, p.lng]; }), { color: ui.backToCar ? "#1f4fa3" : "#1a73e8", weight: 6, opacity: 0.95, dashArray: "10 8" }).addTo(map);
   }
-  if (fit && !ui.gpsOn) {
-    var pp = [[pk.lat, pk.lng]].concat(stores().map(function (s) { return [s.lat, s.lng]; }));
-    map.fitBounds(pp, { padding: [24, 24] });
+  var nextId = (ui.backToCar ? "__car" : (cache.route[0] ? cache.route[0].id : "")) + "|" + (cache.start ? cache.start.src : "");
+  if (fit || nextId !== ui.fitNext) {
+    ui.fitNext = nextId;
+    var frame = [];
+    if (pts && pts.length) frame = pts.map(function (q) { var p = fromXY(q); return [p.lat, p.lng]; });
+    if (cache.start) frame.push([cache.start.lat, cache.start.lng]);
+    if (!ui.backToCar && cache.route[0]) frame.push([cache.route[0].lat, cache.route[0].lng]);
+    if (ui.backToCar) frame.push([pk.lat, pk.lng]);
+    if (frame.length >= 2) map.fitBounds(frame, { padding: [48, 48], maxZoom: 18, animate: false });
+    else if (frame.length === 1) map.setView(frame[0], 18);
   }
 }
 function paintGpsNote() {
@@ -331,7 +364,15 @@ function updateMeMarker() {
   var r = Math.min(ui.gps.acc || 0, 200);
   if (!meAcc) meAcc = L.circle(ll, { radius: r, color: "#1a73e8", weight: 1, fillOpacity: 0.12, interactive: false }).addTo(map);
   else { meAcc.setLatLng(ll); meAcc.setRadius(r); }
-  if (ui.follow && ui.gpsOn && (SIM.on || nearZone(ui.gps))) { map.setView(ll, map.getZoom(), { animate: true }); }
+  if (ui.follow && ui.gpsOn && (SIM.on || nearZone(ui.gps))) {
+    var leg = ui.backToCar ? null : cache.navLegs[0];
+    var frame = [[ui.gps.lat, ui.gps.lng]];
+    if (ui.backToCar) frame.push([parking().lat, parking().lng]);
+    else if (cache.route[0]) frame.push([cache.route[0].lat, cache.route[0].lng]);
+    if (leg && leg.pts) leg.pts.forEach(function (q) { var p = fromXY(q); frame.push([p.lat, p.lng]); });
+    if (frame.length >= 2) map.fitBounds(frame, { padding: [56, 56], maxZoom: 18, animate: false });
+    else map.setView(ll, map.getZoom(), { animate: false });
+  }
 }
 function flyTo(s) { map.setView([s.lat, s.lng], Math.max(map.getZoom(), 17), { animate: true }); }
 
@@ -782,9 +823,11 @@ function fitFar() {
   if (key === farFitKey) return;
   farFitKey = key;
   var pk = parking();
-  var pts = [[pk.lat, pk.lng]].concat(cache.route.map(function (s) { return [s.lat, s.lng]; }));
-  if (pts.length < 2) pts = pts.concat(stores().map(function (s) { return [s.lat, s.lng]; }));
-  map.fitBounds(pts, { padding: [28, 28] });
+  var pts = [];
+  if (cache.start) pts.push([cache.start.lat, cache.start.lng]);
+  if (ui.backToCar) pts.push([pk.lat, pk.lng]);
+  else if (cache.route[0]) pts.push([cache.route[0].lat, cache.route[0].lng]);
+  if (pts.length >= 2) map.fitBounds(pts, { padding: [48, 48], maxZoom: 18, animate: false });
 }
 
 // ---------- acciones ----------
