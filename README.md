@@ -61,10 +61,13 @@ con Overpass (consulta de `highway` caminable) y simplificar las líneas; pedír
 - Mapa interactivo: Leaflet 1.9.4 (BSD-2), incluido en `vendor/`.
 - Hecho público: el repositorio es público y solo tiene direcciones comerciales públicas. **No guardar claves ni datos de pago acá.**
 
-## Remitos (fotos)
+## Gastos y fotos por local
 
-En **Gastos** (y en la hoja **Compré**) se puede sacar una foto del remito o subirla de la galería. La foto se achica en el celu (máximo 1600 px, JPEG) y queda guardada **solo en ese celular** (IndexedDB); no se sube a ningún servidor.
-**Descargar remitos** las junta en un ZIP (o abre el menú de compartir de Android si el celu lo permite) para mandarlas después al negocio. Si se borran los datos del navegador o se usa otro celu, los remitos no aparecen.
+En **Gastos**, elegí un local y sacá una foto de los modelos o del remito, o subila de la galería. Tocá el nombre del local para ver, agregar o borrar fotos y anotar los montos. Las fotos viejas sin local se pueden ver y borrar en **Sin local**.
+
+El total de cada local es el mayor entre el total del remito y la suma de las categorías. Si falta repartir plata, aparece como **Sin categoría**. Los montos se guardan mientras escribís. Si borrás un monto, las fotos quedan. **Otra categoría** permite anotar un gasto sin cambiar el recorrido. **Copiar resumen** incluye el total, las categorías y el detalle por local.
+
+Las fotos se achican en el celu (máximo 1600 px, JPEG) y se guardan solo ahí (IndexedDB). **Descargar fotos** las junta en un ZIP o abre el menú para compartir si el celu lo permite. Si borrás los datos del navegador o cambiás de celu, perdés el acceso a esas fotos.
 
 ## Modo prueba (lejos de Flores)
 

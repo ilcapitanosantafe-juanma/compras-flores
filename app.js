@@ -5,13 +5,13 @@ var DATA = null, WALK = null, G = null;
 var map, tileLayer, pinLayer, routeLine, meMarker, meAcc, parkMarker;
 var S = load();
 var ui = {
-  tab: "ahora", focusId: null, gpsOn: false, gps: null, gpsErr: "", heading: null, follow: true,
+  tab: "ahora", local: null, edited: {}, focusId: null, gpsOn: false, gps: null, gpsErr: "", heading: null, follow: true,
   backToCar: false, arrived: null, notified: null, watchId: null, wake: null, lastRouteKey: "", msg: ""
 };
 var cache = { route: [], legs: [], navLegs: [], start: null, startSrc: "parking" };
 
 // ---------- almacenamiento ----------
-function emptyState() { return { purchases: [], status: {}, catState: {}, catsAdded: [], catsRemoved: [], manualPos: null }; }
+function emptyState() { return { purchases: [], gastosLocal: {}, status: {}, catState: {}, catsAdded: [], catsRemoved: [], manualPos: null }; }
 function load() {
   try { var raw = localStorage.getItem(KEY); if (raw) { var o = JSON.parse(raw); var e = emptyState(); for (var k in e) if (o[k] === undefined) o[k] = e[k]; return o; } } catch (err) {}
   return emptyState();
@@ -145,7 +145,37 @@ function missing() { return rubros().filter(function (c) { return !(S.catState[c
 function lookingFor(s) { var m = missing(); return (s.vende || []).filter(function (c) { return m.indexOf(c) >= 0; }); }
 function spentBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.amount; }, 0); }
 function unitsBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.qty; }, 0); }
-function totalSpent() { return S.purchases.reduce(function (a, p) { return a + p.amount; }, 0); }
+function localName(id) {
+  var s = storeById(id) || S.gastosLocal[id];
+  return s ? s.nombre : (id || "Sin local");
+}
+function rememberLocal(id) {
+  if (!S.gastosLocal[id]) S.gastosLocal[id] = { total: null, nombre: localName(id) };
+  return S.gastosLocal[id];
+}
+function localAmounts(id) {
+  var rec = S.gastosLocal[id], receipt = rec ? rec.total : null, sum = 0, cats = Object.create(null);
+  S.purchases.forEach(function (p) {
+    if (p.storeId !== id) return;
+    sum += p.amount;
+    cats[p.cat] = (cats[p.cat] || 0) + p.amount;
+  });
+  return { receipt: receipt, sum: sum, cats: cats, total: Math.max(receipt || 0, sum) };
+}
+function expenseIds(withPhotos) {
+  var times = Object.create(null);
+  function add(id, t) { times[id] = Math.max(times[id] || 0, t || 0, ui.edited[id] || 0); }
+  S.purchases.forEach(function (p) { add(p.storeId, p.t); });
+  Object.keys(S.gastosLocal).forEach(function (id) { if (S.gastosLocal[id].total) add(id); });
+  if (withPhotos) R.list.forEach(function (r) { add(r.storeId || "", r.t); });
+  return Object.keys(times).sort(function (a, b) { return times[b] - times[a]; });
+}
+function totalSpent() {
+  return expenseIds(false).reduce(function (sum, id) { return sum + localAmounts(id).total; }, 0);
+}
+function uncategorized(total) { return total - S.purchases.reduce(function (a, p) { return a + p.amount; }, 0); }
+function unitsLabel(n) { return n > 0 ? " · " + n + " u." : ""; }
+function updateTop() { $("totalTop").textContent = money(totalSpent()) + unitsLabel(totalUnits()); }
 function totalUnits() { return S.purchases.reduce(function (a, p) { return a + p.qty; }, 0); }
 function parking() { return DATA.salida; }
 function nearZone(p) { return euclid(p, parking()) < 3000; }
@@ -329,7 +359,7 @@ function idbDo(mode, fn) {
     return new Promise(function (res, rej) {
       var tx = db.transaction("remitos", mode), st = tx.objectStore("remitos"), out = fn(st);
       tx.oncomplete = function () { res(out && out.result); db.close(); };
-      tx.onerror = function () { rej(tx.error); };
+      tx.onabort = tx.onerror = function () { db.close(); rej(tx.error); };
     });
   });
 }
@@ -339,7 +369,6 @@ function remDelete(id) { if (SIM.on) { R.list = R.list.filter(function (r) { ret
 function remClear() { if (SIM.on) { R.list = []; return Promise.resolve(); } return idbDo("readwrite", function (st) { st.clear(); }); }
 function remUrl(r) { if (!R.urls[r.id]) R.urls[r.id] = URL.createObjectURL(r.blob); return R.urls[r.id]; }
 function remFor(purchaseId) { return R.list.filter(function (r) { return r.purchaseId === purchaseId; }); }
-function remLoose() { return R.list.filter(function (r) { return !r.purchaseId || !S.purchases.some(function (p) { return p.id === r.purchaseId; }); }); }
 
 function loadImg(file) {
   if (window.createImageBitmap) return createImageBitmap(file, { imageOrientation: "from-image" }).catch(function () { return createImageBitmap(file); }).catch(function () { return loadImgEl(file); });
@@ -362,7 +391,7 @@ function compress(file) {
   });
 }
 function pickFile(target, camera) {
-  if (target.kind === "loose" && !target.storeId) { ui.msg = "Elegí primero de qué local es el remito."; render(); return; }
+  if (target.kind === "loose" && !target.storeId) { ui.msg = "Elegí primero de qué local es la foto."; render(); return; }
   R.target = target;
   var inp = $(camera ? "fileCam" : "fileGal");
   inp.value = ""; inp.click();
@@ -371,39 +400,45 @@ function onFiles(inp) {
   var files = Array.prototype.slice.call(inp.files || []), target = R.target;
   inp.value = "";
   if (!files.length || !target) return;
-  if (target.kind === "loose" && !target.storeId) { ui.msg = "Elegí primero de qué local es el remito."; render(); return; }
+  if (target.kind === "loose" && !target.storeId) { ui.msg = "Elegí primero de qué local es la foto."; render(); return; }
   if (target.kind === "search") { compress(files[0]).then(function (c) { if (!c.blob) throw new Error("sin blob"); onSearchPhoto(c); }).catch(function () { B.msg = "No pude leer la foto. Probá de nuevo."; render(); }); return; }
   R.busy = true;
   var chain = Promise.resolve(), added = 0, failed = 0;
   files.forEach(function (f) {
     chain = chain.then(function () { return compress(f); }).then(function (c) {
       if (!c.blob) throw new Error("sin blob");
-      added++;
       if (target.kind === "buy") { R.buy.push(c); return; }
-      return remPut({ id: "r" + newId(), purchaseId: target.kind === "purchase" ? target.purchaseId : null, storeId: target.storeId || null, blob: c.blob, thumb: c.thumb, w: c.w, h: c.h, t: Date.now() });
+      return remPut({ id: "r" + newId(), purchaseId: target.kind === "purchase" ? target.purchaseId : null, storeId: target.storeId || null, blob: c.blob, thumb: c.thumb, w: c.w, h: c.h, t: Date.now() }).then(function () { added++; });
     }).catch(function () { failed++; });
   });
   chain.then(function () { return remLoad(); }).then(function () {
     R.busy = false;
     if (target.kind === "buy") { renderBuyRems(); return; }
-    ui.msg = failed ? "No pude leer " + (failed === 1 ? "una foto" : failed + " fotos") + ". Probá de nuevo." : (added ? "Remito guardado en este celu." : "");
-    render();
+    ui.msg = "";
+    if (added) {
+      rememberLocal(target.storeId); save();
+      ui.msg = (added === 1 ? "Foto guardada en " : added + " fotos guardadas en ") + localName(target.storeId) + ".";
+    }
+    if (failed) ui.msg += (added ? " " : "") + "No pude guardar " + (failed === 1 ? "una foto" : failed + " fotos") + ". Probá de nuevo.";
+    render(true);
   });
 }
 function remThumbHtml(r, url) {
-  return "<button class='thumb' data-act='remView' data-id='" + esc(r.id || r.tmp) + "'><img src='" + url + "' alt='Remito'></button>";
+  return "<button class='thumb' data-act='remView' data-id='" + esc(r.id || r.tmp) + "'><img src='" + url + "' alt='Foto'></button>";
 }
-function remThumbsFor(purchaseId) {
-  var l = remFor(purchaseId);
+function localThumbs(id) {
+  var l = R.list.filter(function (r) { return (r.storeId || "") === id; });
   if (!l.length) return "";
   return "<div class='thumbs'>" + l.map(function (r) { return remThumbHtml(r, remUrl({ id: r.id, blob: r.thumb || r.blob })); }).join("") + "</div>";
 }
 function remBtns(kind, id) {
+  var cls = kind === "loose" ? "big quiet" : "small";
   var a = " data-kind='" + kind + "'" + (id ? " data-id='" + esc(id) + "'" : "");
-  return "<div class='pair'><button class='small' data-act='remCam'" + a + ">Sacar foto</button><button class='small' data-act='remGal'" + a + ">Subir de la galería</button></div>";
+  return "<div class='pair'><button class='" + cls + "' data-act='remCam'" + a + ">Sacar foto</button><button class='" + cls + "' data-act='remGal'" + a + ">Subir de la galería</button></div>";
 }
 function targetFromEl(el) {
   var kind = el.getAttribute("data-kind"), id = el.getAttribute("data-id");
+  if (kind === "local") return { kind: kind, storeId: id };
   if (kind === "buy") return { kind: "buy" };
   if (kind === "search") return { kind: "search" };
   if (kind === "purchase") { var p = S.purchases.filter(function (x) { return x.id === id; })[0]; return { kind: "purchase", purchaseId: id, storeId: p ? p.storeId : null }; }
@@ -411,19 +446,19 @@ function targetFromEl(el) {
 }
 function renderBuyRems() {
   var box = $("bRems"); if (!box) return;
-  box.innerHTML = R.buy.length ? "<div class='thumbs'>" + R.buy.map(function (c, i) { c.tmpUrl = c.tmpUrl || URL.createObjectURL(c.thumb || c.blob); return "<span class='thumbwrap'><span class='thumb'><img src='" + c.tmpUrl + "' alt='Remito'></span><button class='small' data-act='buyRemDel' data-i='" + i + "'>Quitar</button></span>"; }).join("") + "</div>" : "<p class='muted'>Sin remito todavía.</p>";
+  box.innerHTML = R.buy.length ? "<div class='thumbs'>" + R.buy.map(function (c, i) { c.tmpUrl = c.tmpUrl || URL.createObjectURL(c.thumb || c.blob); return "<span class='thumbwrap'><span class='thumb'><img src='" + c.tmpUrl + "' alt='Foto'></span><button class='small' data-act='buyRemDel' data-i='" + i + "'>Quitar</button></span>"; }).join("") + "</div>" : "<p class='muted'>Sin foto todavía.</p>";
 }
 function openViewer(id) {
   var r = R.list.filter(function (x) { return x.id === id; })[0]; if (!r) return;
   R.view = id;
   var v = $("viewer");
-  var s = storeById(r.storeId);
-  v.innerHTML = "<div class='vtop'><span>" + esc(s ? s.nombre : "Remito") + "</span><button class='small' data-act='remClose'>Cerrar</button></div>" +
-    "<div class='vimg'><img src='" + remUrl(r) + "' alt='Remito'></div>" +
-    "<div class='vbot'><button class='big danger' data-act='remDel' data-id='" + esc(r.id) + "'>Borrar este remito</button></div>";
+  R.full = URL.createObjectURL(r.blob);
+  v.innerHTML = "<div class='vtop'><span>" + esc(localName(r.storeId)) + "</span><button class='small' data-act='remClose'>Cerrar</button></div>" +
+    "<div class='vimg'><img src='" + R.full + "' alt='Foto'></div>" +
+    "<div class='vbot'><button class='big danger' data-act='remDel' data-id='" + esc(r.id) + "'>Borrar esta foto</button></div>";
   v.hidden = false;
 }
-function closeViewer() { $("viewer").hidden = true; R.view = null; }
+function closeViewer() { $("viewer").hidden = true; URL.revokeObjectURL(R.full); R.view = null; }
 
 // ZIP sin compresión (las fotos ya son JPEG), hecho en el celu.
 var CRC_T = null;
@@ -456,9 +491,9 @@ function makeZip(files) {
 function blobBytes(b) { return b.arrayBuffer ? b.arrayBuffer().then(function (a) { return new Uint8Array(a); }) : new Promise(function (res) { var fr = new FileReader(); fr.onload = function () { res(new Uint8Array(fr.result)); }; fr.readAsArrayBuffer(b); }); }
 function safeName(s) { return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "local"; }
 function remFileName(r, i) {
-  var s = storeById(r.storeId), p = r.purchaseId ? S.purchases.filter(function (x) { return x.id === r.purchaseId; })[0] : null;
+  var p = r.purchaseId ? S.purchases.filter(function (x) { return x.id === r.purchaseId; })[0] : null;
   var d = new Date(r.t), pad = function (n) { return (n < 10 ? "0" : "") + n; };
-  return "remito-" + pad(i + 1) + "-" + safeName(s ? s.nombre : "sin-local") + (p ? "-" + safeName(p.cat) : "") + "-" + pad(d.getDate()) + pad(d.getMonth() + 1) + "-" + pad(d.getHours()) + pad(d.getMinutes()) + ".jpg";
+  return "foto-" + pad(i + 1) + "-" + safeName(localName(r.storeId)) + (p ? "-" + safeName(p.cat) : "") + "-" + pad(d.getDate()) + pad(d.getMonth() + 1) + "-" + pad(d.getHours()) + pad(d.getMinutes()) + ".jpg";
 }
 function downloadBlob(blob, name) {
   var u = URL.createObjectURL(blob), a = document.createElement("a");
@@ -466,21 +501,21 @@ function downloadBlob(blob, name) {
   setTimeout(function () { URL.revokeObjectURL(u); }, 30000);
 }
 function exportRemitos() {
-  if (!R.list.length) { ui.msg = "Todavía no hay remitos guardados."; render(); return; }
+  if (!R.list.length) { ui.msg = "Todavía no hay fotos guardadas."; render(); return; }
   var files = [];
   Promise.all(R.list.map(function (r) { return blobBytes(r.blob); })).then(function (arrs) {
     arrs.forEach(function (a, i) { files.push({ name: remFileName(R.list[i], i), data: a, blob: R.list[i].blob }); });
     var shareFiles = files.map(function (f) { return new File([f.blob], f.name, { type: "image/jpeg" }); });
     if (navigator.share && navigator.canShare && navigator.canShare({ files: shareFiles })) {
-      return navigator.share({ files: shareFiles, title: "Remitos de Flores" }).then(function () { ui.msg = "Remitos compartidos."; }, function (e) { if (e && e.name === "AbortError") return; zipDownload(files); });
+      return navigator.share({ files: shareFiles, title: "Fotos de Flores" }).then(function () { ui.msg = "Fotos compartidas."; render(); }, function (e) { if (e && e.name === "AbortError") return; zipDownload(files); });
     }
     zipDownload(files);
-  }).catch(function () { ui.msg = "No pude preparar los remitos."; render(); });
+  }).catch(function () { ui.msg = "No pude preparar las fotos."; render(); });
 }
 function zipDownload(files) {
   var d = new Date(), pad = function (n) { return (n < 10 ? "0" : "") + n; };
-  downloadBlob(makeZip(files), "remitos-flores-" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + ".zip");
-  ui.msg = "Descargué " + files.length + (files.length === 1 ? " remito" : " remitos") + " en un archivo ZIP (carpeta Descargas).";
+  downloadBlob(makeZip(files), "fotos-flores-" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + ".zip");
+  ui.msg = "Descargué " + files.length + (files.length === 1 ? " foto" : " fotos") + " en un archivo ZIP (carpeta Descargas).";
   render();
 }
 
@@ -588,7 +623,7 @@ function openBuy() {
     "<label class='f'>Cantidad de prendas</label><input id='bQty' type='number' inputmode='numeric' value='1'>" +
     "<label class='f'>Nota (opcional)</label><input id='bNote' type='text'>" +
     "<label class='chk'><input id='bDone' type='checkbox' checked> Ya conseguí todo de este rubro</label>" +
-    "<label class='f'>Remito (opcional)</label>" + remBtns("buy") + "<div id='bRems'></div>" +
+    "<label class='f'>Foto (opcional)</label>" + remBtns("buy") + "<div id='bRems'></div>" +
     "<div id='bErr' class='muted' style='color:#a32020'></div>" +
     "<button class='big good' data-act='buySave'>Guardar compra</button><button class='big quiet' data-act='buyCancel'>Cancelar</button></div>";
   sheet.hidden = false;
@@ -600,6 +635,7 @@ function saveBuy() {
   var cat = $("bCat").value, amt = Number(String($("bAmt").value).replace(",", ".")), qty = Number(String($("bQty").value).replace(",", "."));
   if (!cat || !isFinite(amt) || amt <= 0) { $("bErr").textContent = "Poné cuánto gastaste."; return; }
   var t = Date.now(), pid = newId();
+  rememberLocal(f.id);
   S.purchases.push({ id: pid, storeId: f.id, cat: cat, amount: amt, qty: isFinite(qty) && qty > 0 ? qty : 1, note: $("bNote").value, t: t });
   S.status[f.id] = { s: "bought", t: t };
   var done = $("bDone").checked;
@@ -620,16 +656,23 @@ function addCat() { var el = $("newCat"); var c = (el.value || "").trim(); if (!
 function delCat(c) { S.catsAdded = S.catsAdded.filter(function (x) { return x !== c; }); if (S.catsRemoved.indexOf(c) < 0) S.catsRemoved.push(c); save(); refresh(); }
 function delPurchase(id) {
   var rs = remFor(id);
-  if (rs.length && !confirm("Esta compra tiene " + rs.length + (rs.length === 1 ? " remito" : " remitos") + ". ¿Borrar la compra y sus remitos?")) return;
+  if (rs.length && !confirm("Esta compra tiene " + rs.length + (rs.length === 1 ? " foto" : " fotos") + ". ¿Borrar la compra y sus fotos?")) return;
   S.purchases = S.purchases.filter(function (p) { return p.id !== id; }); save();
   Promise.all(rs.map(function (r) { return remDelete(r.id); })).then(remLoad, remLoad).then(function () { refresh(); });
 }
 function setManual(id) { var s = storeById(id); if (!s) return; S.manualPos = { lat: s.lat, lng: s.lng, t: Date.now(), id: s.id }; save(); refresh(); }
 function summaryText() {
-  var lines = ["Compras en Flores - " + new Date().toLocaleDateString("es-AR"), "Total: " + money(totalSpent()) + " (" + totalUnits() + " prendas)"];
-  allRubros().forEach(function (c) { if (spentBy(c)) lines.push("- " + c + ": " + money(spentBy(c)) + " / " + unitsBy(c) + " u."); });
-  lines.push("", "Detalle:");
-  S.purchases.forEach(function (p) { var s = storeById(p.storeId); lines.push("- " + p.cat + " | " + money(p.amount) + " | " + p.qty + " u. | " + (s ? s.nombre : p.storeId) + (p.note ? " | " + p.note : "")); });
+  var total = totalSpent(), rest = uncategorized(total);
+  var lines = ["Compras en Flores - " + new Date().toLocaleDateString("es-AR"), "Total: " + money(total) + unitsLabel(totalUnits())];
+  allRubros().forEach(function (c) { if (spentBy(c)) lines.push("- " + c + ": " + money(spentBy(c)) + unitsLabel(unitsBy(c))); });
+  if (rest > 0) lines.push("- Sin categoría: " + money(rest));
+  lines.push("", "Detalle por local:");
+  expenseIds(false).forEach(function (id) {
+    var a = localAmounts(id);
+    lines.push(localName(id) + ": " + money(a.total));
+    Object.keys(a.cats).forEach(function (c) { lines.push("- " + c + ": " + money(a.cats[c])); });
+    if (a.total > a.sum) lines.push("- Sin categoría: " + money(a.total - a.sum));
+  });
   return lines.join("\n");
 }
 function copySummary() {
@@ -754,6 +797,7 @@ function addResultToRoute(jobId, i) {
 }
 function removeExtra(id) {
   if (!confirm("¿Sacar este local que sumaste del buscador?")) return;
+  if (expenseIds(true).indexOf(id) >= 0) { rememberLocal(id); save(); }
   saveExtra(loadExtra().filter(function (s) { return s.id !== id; }));
   DATA.locales = DATA.locales.filter(function (s) { return s.id !== id; });
   B.jobs.forEach(function (j) { (j.resultados || []).forEach(function (r) { if (r.agregado === id) r.agregado = null; }); }); bSave();
@@ -872,44 +916,121 @@ function renderLista() {
   var h = "<div class='card'><h2>Lista de compras</h2><p class='muted'>Tildá lo que ya conseguiste: la ruta se recalcula sola.</p>";
   allRubros().forEach(function (c) {
     var done = !!(S.catState[c] && S.catState[c].done);
-    h += "<div class='row'><label class='chk l'><input type='checkbox' data-act='cat' data-c='" + esc(c) + "'" + (done ? " checked" : "") + "> <span><b>" + esc(c) + "</b><span class='muted'>" + (spentBy(c) ? money(spentBy(c)) + " · " + unitsBy(c) + " u." : "sin compras") + "</span></span></label>" +
+    h += "<div class='row'><label class='chk l'><input type='checkbox' data-act='cat' data-c='" + esc(c) + "'" + (done ? " checked" : "") + "> <span><b>" + esc(c) + "</b><span class='muted'>" + (spentBy(c) ? money(spentBy(c)) + unitsLabel(unitsBy(c)) : "sin compras") + "</span></span></label>" +
       (rubros().indexOf(c) >= 0 ? "<button class='small' data-act='delcat' data-c='" + esc(c) + "'>Quitar</button>" : "") + "</div>";
   });
   h += "</div><label class='f'>Agregar rubro</label><input id='newCat' type='text' placeholder='Camisas'><button class='big quiet' data-act='addcat'>Agregar</button>";
   return h;
 }
 function renderGastos() {
-  var total = totalSpent(), h = "<div class='card'><h2>" + money(total) + "</h2><p class='muted'>" + totalUnits() + " prendas en " + S.purchases.length + " compras</p>";
-  var cats = allRubros().filter(function (c) { return spentBy(c) > 0; }), max = Math.max.apply(null, cats.map(spentBy).concat([1]));
-  cats.forEach(function (c) { h += "<div style='margin-top:10px'><b>" + esc(c) + "</b> · " + money(spentBy(c)) + " · " + unitsBy(c) + " u.<div class='bar' style='width:" + Math.max(3, Math.round(100 * spentBy(c) / max)) + "%'></div></div>"; });
-  h += "</div>";
-  if (ui.msg) h += "<div class='card ok'><p>" + esc(ui.msg) + "</p></div>";
-  if (S.purchases.length) {
-    h += "<div class='card'><h2>Compras y remitos</h2>";
-    S.purchases.slice().sort(function (a, b) { return b.t - a.t; }).forEach(function (p) {
-      var s = storeById(p.storeId);
-      h += "<div class='compra'><div class='row'><div class='l'><b>" + esc(p.cat) + " · " + money(p.amount) + " · " + p.qty + " u.</b><span class='muted'>" + esc(s ? s.nombre : p.storeId) + (p.note ? " · " + esc(p.note) : "") + "</span></div><button class='small' data-act='delbuy' data-id='" + esc(p.id) + "'>Borrar</button></div>" +
-        remThumbsFor(p.id) + remBtns("purchase", p.id) + "</div>";
-    });
-    h += "</div><button class='big quiet' data-act='copy'>Copiar resumen</button>";
-  } else h += "<div class='card'><p>Todavía no cargaste compras. Tocá Compré en un local.</p></div>";
-  var loose = remLoose();
-  h += "<div class='card'><h2>Remitos</h2><p class='muted'>Sacá una foto del remito o subila de la galería. Queda guardada solo en este celu.</p>" +
-    "<label class='f'>Remito suelto de qué local</label><select id='looseStore'><option value=''>Elegí el local</option>" + stores().map(function (s) { return "<option value='" + esc(s.id) + "'>" + esc(s.nombre) + "</option>"; }).join("") + "</select>" +
-    "<div class='pair'><button class='big quiet' data-act='remCam' data-kind='loose'>Sacar foto</button><button class='big quiet' data-act='remGal' data-kind='loose'>Subir de la galería</button></div>";
-  if (loose.length) {
-    h += "<p style='margin-top:10px'><b>Remitos sueltos</b></p>";
-    var byStore = {};
-    loose.forEach(function (r) { var k = r.storeId || ""; (byStore[k] = byStore[k] || []).push(r); });
-    Object.keys(byStore).forEach(function (k) {
-      var s = storeById(k);
-      h += "<div class='muted' style='margin-top:6px'>" + esc(s ? s.nombre : "Sin local") + "</div><div class='thumbs'>" + byStore[k].map(function (r) { return remThumbHtml(r, remUrl({ id: r.id, blob: r.thumb || r.blob })); }).join("") + "</div>";
-    });
+  var msg = ui.msg ? "<div class='card ok'><p>" + esc(ui.msg) + "</p></div>" : "";
+  if (ui.local !== null) return renderLocal(ui.local, msg);
+  var total = totalSpent(), rest = uncategorized(total), cats = allRubros().filter(function (c) { return spentBy(c) > 0; });
+  var max = Math.max.apply(null, cats.map(spentBy).concat([rest, 1]));
+  var h = "<div class='card'><h2>Total gastado</h2><div class='gTotal'>" + money(total) + "</div>";
+  function bar(c, amount, qty) {
+    return "<div style='margin-top:10px'><b>" + esc(c) + "</b> · " + money(amount) + unitsLabel(qty) +
+      "<div class='bar' style='width:" + Math.max(3, Math.round(100 * amount / max)) + "%'></div></div>";
   }
-  if (R.list.length) h += "<button class='big' data-act='remExport'>Descargar remitos (" + R.list.length + ")</button><p class='muted'>Los junta para mandarlos después al negocio. No se sube nada a internet.</p>";
+  cats.forEach(function (c) { h += bar(c, spentBy(c), unitsBy(c)); });
+  if (rest > 0) h += bar("Sin categoría", rest);
+  if (!total) h += "<p class='muted'>Elegí un local, cargá una foto y entrá al local para anotar los montos.</p>";
+  h += "</div>" + msg + "<div class='card'><h2>Cargar fotos</h2><label class='f' for='looseStore'>Local</label>" +
+    "<select id='looseStore'><option value=''>Elegí el local</option>" + stores().map(function (s) { return "<option value='" + esc(s.id) + "'>" + esc(s.nombre) + "</option>"; }).join("") + "</select>" +
+    remBtns("loose") + "<p class='muted'>Las fotos de modelos o del remito quedan solo en este celu.</p></div>";
+  var ids = expenseIds(true);
+  h += "<div class='card'><h2>Locales</h2>" + (ids.length ? "" : "<p class='muted'>Acá van a quedar los locales donde cargues fotos.</p>");
+  ids.forEach(function (id) {
+    h += "<button class='row gLocal' data-act='local' data-id='" + esc(id) + "'><b>" + esc(localName(id)) + "</b><span>›</span></button>";
+  });
   h += "</div>";
+  if (total) h += "<button class='big' data-act='copy'>Copiar resumen</button>";
+  if (R.list.length) h += "<button class='big quiet' data-act='remExport'>Descargar fotos (" + R.list.length + ")</button>";
   return h;
 }
+function receiptCheck(a) {
+  if (a.receipt > a.sum) return "Falta repartir " + money(a.receipt - a.sum) + " por categoría";
+  if (!a.receipt) return "";
+  if (a.sum > a.receipt) return "Las categorías suman " + money(a.sum - a.receipt) + " más que el remito";
+  return "Las categorías coinciden con el remito";
+}
+function amountInput(attrs, n) {
+  return "<input type='text' inputmode='numeric' " + attrs + " value='" + (n ? money(n).slice(1) : "") + "' placeholder='0'>";
+}
+function localCatsHtml(a) {
+  var h = Object.keys(a.cats).map(function (c) { return "<div class='gCat'><span>" + esc(c) + "</span><b>" + money(a.cats[c]) + "</b></div>"; }).join("");
+  if (a.total > a.sum) h += "<div class='gCat muted'><span>Sin categoría</span><b>" + money(a.total - a.sum) + "</b></div>";
+  return h || "<p class='muted'>Anotá abajo el total del remito y lo gastado por categoría.</p>";
+}
+function renderLocal(id, msg) {
+  var a = localAmounts(id);
+  var h = "<button class='small' data-act='gBack'>‹ Volver a Gastos</button><div class='card'><h2>" + esc(localName(id)) + "</h2>" +
+    (id ? "<div class='gTotal' id='localTotal'>" + money(a.total) + "</div><div id='localCats'>" + localCatsHtml(a) + "</div>" : "") + "</div>" + msg +
+    "<div class='card'><h2>Fotos</h2>" + localThumbs(id);
+  if (!id) return h + "</div>";
+  h += remBtns("local", id) + "</div><div class='card'><h2>Montos</h2>" +
+    "<label class='f'>Total del remito ($)" + amountInput("id='receipt'", a.receipt) + "</label>" +
+    "<p class='muted' id='receiptCheck'>" + receiptCheck(a) + "</p>";
+  allRubros().forEach(function (c) {
+    h += "<label class='f'>" + esc(c) + amountInput("data-cat='" + esc(c) + "'", a.cats[c]) + "</label>";
+  });
+  return h + "<label class='f' for='otherCat'>Otra categoría</label><input type='text' id='otherCat' placeholder='Nombre'>" +
+    "<div class='pair'>" + amountInput("id='otherAmount' aria-label='Monto de otra categoría ($)'") +
+    "<button class='small' data-act='gAdd'>Agregar</button></div><p id='gError' role='alert'></p></div>";
+}
+function setAmount(id, cat, amount) {
+  var rec = rememberLocal(id), first, t = Date.now();
+  ui.edited[id] = t;
+  if (cat === null) rec.total = amount || null;
+  else {
+    S.purchases = S.purchases.filter(function (p) {
+      if (p.storeId !== id || p.cat !== cat) return true;
+      if (!amount) return false;
+      if (first) { first.qty += p.qty; return false; }
+      first = p; p.amount = amount; p.t = t; return true;
+    });
+    if (amount && !first) S.purchases.push({ id: newId(), storeId: id, cat: cat, amount: amount, qty: 0, note: "", t: t });
+  }
+  save();
+}
+function addExpenseCat() {
+  var name = $("otherCat").value.trim(), amount = Number($("otherAmount").value.replace(/\./g, ""));
+  if (!name || !(amount > 0)) { $("gError").textContent = "Escribí el nombre y un monto mayor a cero."; return; }
+  var cat = allRubros().filter(function (c) { return c.toLowerCase() === name.toLowerCase(); })[0];
+  setAmount(ui.local, cat || name, amount);
+  ui.msg = ""; render(true);
+}
+function editAmount(el) {
+  var raw = el.value.split(",")[0], digits = raw.replace(/\D/g, "");
+  if (/^\s*-/.test(raw) || !isFinite(Number(digits))) digits = "";
+  var right = raw.slice(el.selectionStart).replace(/\D/g, "").length;
+  var n = Number(digits), formatted = digits ? money(n).slice(1) : "";
+  if (formatted !== el.value) {
+    var pos = formatted.length;
+    while (right && pos) { pos--; if (formatted[pos] !== ".") right--; }
+    el.value = formatted; el.setSelectionRange(pos, pos);
+  }
+  if (el.id === "otherAmount") return;
+  setAmount(ui.local, el.getAttribute("data-cat"), n);
+  var a = localAmounts(ui.local);
+  $("localTotal").textContent = money(a.total);
+  $("localCats").innerHTML = localCatsHtml(a);
+  $("receiptCheck").textContent = receiptCheck(a);
+  updateTop();
+}
+function pushLocal() {
+  if (!(history.state && history.state.local)) history.pushState({ local: true }, "");
+}
+function showLocal(id) {
+  ui.local = id; ui.msg = "";
+  if (id !== null) pushLocal();
+  render(true); $("panel").scrollTop = 0;
+}
+window.addEventListener("popstate", function () {
+  if (ui.local === null) return;
+  if (R.view) { closeViewer(); pushLocal(); return; }
+  showLocal(null);
+});
 function renderLocales() {
   var h = "<div class='card'><h2>Todos los locales (" + stores().length + ")</h2>";
   stores().forEach(function (s) {
@@ -919,14 +1040,17 @@ function renderLocales() {
   h += "</div><button class='big danger' data-act='reset'>Borrar todo lo que cargué</button>";
   return h;
 }
-function render() {
-  $("totalTop").textContent = money(totalSpent()) + " · " + totalUnits() + " u.";
+function render(forceGastos) {
+  updateTop();
   var scroll = $("panel").scrollTop;
   // A pedido, conservamos renderAhora y sus controles sin mostrarlos.
   $("tab-ahora").innerHTML = "";
   $("tab-lista").innerHTML = ui.tab === "lista" ? renderLista() : "";
   var looseSel = $("looseStore") ? $("looseStore").value : "";
-  $("tab-gastos").innerHTML = ui.tab === "gastos" ? renderGastos() : "";
+  var gastos = $("tab-gastos"), active = document.activeElement;
+  if (forceGastos || ui.tab !== "gastos" || ui.local === null || !active || active.tagName !== "INPUT" || !gastos.contains(active)) {
+    gastos.innerHTML = ui.tab === "gastos" ? renderGastos() : "";
+  }
   if (looseSel && $("looseStore")) $("looseStore").value = looseSel;
   $("tab-locales").innerHTML = ui.tab === "locales" ? renderLocales() : "";
   // Mientras escribe en el buscador no se redibuja (no cerrar el teclado); se actualiza al salir del campo.
@@ -943,7 +1067,7 @@ function showTab() {
   if (ui.tab === "buscar") { B.badge = false; paintBadge(); }
   ["ahora", "lista", "gastos", "locales", "buscar"].forEach(function (t) { $("tab-" + t).hidden = t !== ui.tab; });
   Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === ui.tab); });
-  render();
+  render(true);
 }
 var lastDraw = 0;
 function refresh(fromGps) {
@@ -960,6 +1084,7 @@ document.addEventListener("click", function (e) {
   var el = e.target; while (el && el !== document && !(el.getAttribute && el.getAttribute("data-act") || el.getAttribute && el.getAttribute("data-tab"))) el = el.parentNode;
   if (!el || el === document) return;
   var tab = el.getAttribute("data-tab");
+  if (tab && ui.local !== null) { ui.local = null; ui.msg = ""; $("panel").scrollTop = 0; }
   if (tab) { ui.tab = tab; ui.msg = tab === "gastos" ? ui.msg : ""; showTab(); return; }
   var act = el.getAttribute("data-act"), id = el.getAttribute("data-id");
   if (el.tagName === "INPUT" && act !== "cat") return;
@@ -982,13 +1107,16 @@ document.addEventListener("click", function (e) {
     case "delcat": delCat(el.getAttribute("data-c")); break;
     case "cat": toggleCat(el.getAttribute("data-c"), el.checked); break;
     case "delbuy": delPurchase(id); break;
+    case "local": showLocal(id); break;
+    case "gBack": showLocal(null); break;
+    case "gAdd": addExpenseCat(); break;
     case "copy": copySummary(); break;
     case "remCam": pickFile(targetFromEl(el), true); break;
     case "remGal": pickFile(targetFromEl(el), false); break;
     case "buyRemDel": { var bi = Number(el.getAttribute("data-i")); var bc = R.buy.splice(bi, 1)[0]; if (bc && bc.tmpUrl) URL.revokeObjectURL(bc.tmpUrl); renderBuyRems(); break; }
     case "remView": openViewer(id); break;
     case "remClose": closeViewer(); break;
-    case "remDel": if (confirm("¿Borrar este remito?")) remDelete(id).then(remLoad).then(function () { closeViewer(); render(); }); break;
+    case "remDel": if (confirm("¿Borrar esta foto?")) remDelete(id).then(remLoad).then(function () { closeViewer(); ui.msg = ""; render(true); }); break;
     case "remExport": exportRemitos(); break;
     case "bQuick": bReadInputs(); quickSearch(); break;
     case "bTimon": bReadInputs(); sendToTimon(); break;
@@ -1001,8 +1129,12 @@ document.addEventListener("click", function (e) {
     case "bAdd": bReadInputs(); addResultToRoute(id, Number(el.getAttribute("data-i"))); break;
     case "bDelJob": B.jobs = B.jobs.filter(function (j) { return j.id !== id; }); bSave(); render(); break;
     case "xDel": e.stopPropagation(); removeExtra(id); break;
-    case "reset": if (confirm("¿Borrar todas las compras, remitos y estados de este celu?")) { S = emptyState(); save(); ui.focusId = null; ui.msg = ""; remClear().then(remLoad, remLoad).then(function () { refresh(); }); } break;
+    case "reset": if (confirm("¿Borrar todas las compras, fotos y estados de este celu?")) { S = emptyState(); save(); ui.local = null; ui.edited = {}; ui.focusId = null; ui.msg = ""; remClear().then(remLoad, remLoad).then(function () { refresh(); }); } break;
   }
+});
+document.addEventListener("input", function (e) {
+  var el = e.target;
+  if (ui.local && (el.id === "receipt" || el.id === "otherAmount" || el.hasAttribute("data-cat"))) editAmount(el);
 });
 document.addEventListener("input", function (e) { var t = e.target; if (t && t.id === "bNota") B.nota = t.value; else if (t && t.id === "bCodigo") B.codigoTmp = t.value; });
 document.addEventListener("focusout", function (e) { var t = e.target; if (t && /^b(Nota|Codigo)$/.test(t.id || "")) setTimeout(function () { var a = document.activeElement; if (!(a && /^b(Nota|Codigo)$/.test(a.id || ""))) render(); }, 700); });
