@@ -653,7 +653,7 @@ function gmapsUrl(list) {
 // El código de acceso, las búsquedas y los locales sumados quedan guardados solo en este celu.
 var BUSCADOR_URL = "https://buscador-production-fdca062b.up.railway.app";
 var BKEY = "compras-flores-buscador-v1", XKEY = "compras-flores-extra-v1";
-var B = { photo: null, nota: "", codigo: "", codigoTmp: "", jobs: [], timer: null, rubro: "", askCode: false, badge: false, msg: "" };
+var B = { photo: null, nota: "", codigo: "", codigoTmp: "", jobs: [], timer: null, rubros: [], askCode: false, badge: false, msg: "" };
 (function () { try { var o = JSON.parse(localStorage.getItem(BKEY) || "{}"); B.codigo = o.codigo || ""; B.jobs = o.jobs || []; } catch (e) {} })();
 function bSave() { try { localStorage.setItem(BKEY, JSON.stringify({ codigo: B.codigo, jobs: B.jobs.slice(0, 10) })); } catch (e) {} }
 function serverUrl() { try { return localStorage.getItem("compras-flores-buscador-url") || BUSCADOR_URL; } catch (e) { return BUSCADOR_URL; } }
@@ -683,7 +683,7 @@ function sendToTimon() {
   downloadPhoto(f);
 }
 function downloadPhoto(f) { downloadBlob(f, f.name); B.msg = "Descargué la foto (carpeta Descargas). Mandásela al chat de Timón."; render(); }
-function bReadInputs() { var n = $("bNota"), c = $("bCodigo"), r = $("bRubro"); if (n) B.nota = n.value; if (c) B.codigoTmp = c.value; if (r) B.rubro = r.value; }
+function bReadInputs() { var n = $("bNota"), c = $("bCodigo"); if (n) B.nota = n.value; if (c) B.codigoTmp = c.value; }
 function saveCode() { var v = String(B.codigoTmp || "").trim(); if (!v) return; B.codigo = v; B.askCode = false; B.codigoTmp = ""; bSave(); quickSearch(); }
 function quickSearch() {
   if (!B.photo) return;
@@ -729,16 +729,23 @@ function bPoll() {
     });
   }, 8000);
 }
+function bCats() {
+  var cats = allRubros().filter(function (c) { return B.rubros.indexOf(c) >= 0; });
+  return cats.length ? cats : [missing()[0] || rubros()[0] || "Otros"];
+}
+function bCatText(cats) {
+  return cats.length === 1 ? cats[0] : cats.slice(0, -1).join(", ") + " y " + cats[cats.length - 1];
+}
 function addResultToRoute(jobId, i) {
   var job = B.jobs.filter(function (j) { return j.id === jobId; })[0]; if (!job) return;
   var r = job.resultados[i]; if (!r) return;
-  var rubro = B.rubro || missing()[0] || rubros()[0] || "Otros";
+  var cats = bCats();
   function put(lat, lng) {
     var id = "x-" + safeName(r.nombre).toLowerCase() + "-" + Date.now().toString(36);
-    var s = { id: id, nombre: r.nombre, direccion: r.direccion || "", lat: lat, lng: lng, vende: [rubro], nota: [r.vende, r.precio ? "Precio: " + r.precio : "", r.minimo ? "Mínimo: " + r.minimo : ""].filter(Boolean).join(" · "), web: r.link || "", extra: true };
+    var s = { id: id, nombre: r.nombre, direccion: r.direccion || "", lat: lat, lng: lng, vende: cats, nota: [r.vende, r.precio ? "Precio: " + r.precio : "", r.minimo ? "Mínimo: " + r.minimo : ""].filter(Boolean).join(" · "), web: r.link || "", extra: true };
     var l = loadExtra(); l.push(s); saveExtra(l); DATA.locales.push(s);
     r.agregado = id; bSave();
-    B.msg = "Sumé " + r.nombre + " al recorrido (" + rubro + ")."; refresh(); drawMap(false);
+    B.msg = "Sumé " + r.nombre + " al recorrido (" + bCatText(cats) + ")."; refresh(); drawMap(false);
   }
   if (isFinite(r.lat) && isFinite(r.lng) && r.lat !== null && r.lng !== null) { put(Number(r.lat), Number(r.lng)); return; }
   if (!r.direccion) { B.msg = "No tiene dirección: no lo puedo poner en el mapa."; render(); return; }
@@ -767,7 +774,8 @@ function resultHtml(job, r, i) {
     (r.precio ? "<p><b>Precio:</b> " + esc(r.precio) + "</p>" : "") + (r.minimo ? "<p><b>Mínimo:</b> " + esc(r.minimo) + "</p>" : "") +
     (where ? "<p>" + esc(where) + "</p>" : "") +
     (link ? "<p><a class='lnk' href='" + esc(link) + "' target='_blank' rel='noopener'>" + esc(/instagram\.com/i.test(link) ? "Ver Instagram" : /wa\.me|whatsapp/i.test(link) ? "Ver catálogo de WhatsApp" : "Ver web / catálogo") + "</a></p>" : "") +
-    (r.agregado ? "<p class='muted'>Ya está en el recorrido.</p>" : canMap ? "<button class='big quiet' data-act='bAdd' data-id='" + esc(job.id) + "' data-i='" + i + "'>Sumar al recorrido</button>" : "") + "</div>";
+    (r.agregado ? "<p class='muted'>Ya está en el recorrido.</p>" : canMap ? "<button class='big quiet' data-act='bAdd' data-id='" + esc(job.id) + "' data-i='" + i + "'>Sumar al recorrido</button>" +
+      "<div class='bsub'>Va como: " + esc(bCatText(bCats())) + "</div>" : "") + "</div>";
 }
 function renderBuscar() {
   var h = "<div class='card'><h2>Buscar proveedor por foto</h2><p class='muted'>Sacale una foto a la prenda (o a una foto de Instagram) y te busco mayoristas parecidos.</p>";
@@ -783,8 +791,14 @@ function renderBuscar() {
   if (B.msg) h += "<div class='card ok'><p>" + esc(B.msg) + "</p></div>";
   h += "</div>";
   if (B.jobs.length) {
-    var rub = allRubros(), sel = B.rubro || missing()[0] || rub[0] || "";
-    h += "<label class='f'>Si sumás uno al recorrido, va como</label><select id='bRubro'>" + rub.map(function (c) { return "<option" + (c === sel ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("") + "</select>";
+    var marked = false;
+    h += "<label class='f'>Si sumás uno al recorrido, va como (podés marcar varias)</label>" +
+      "<div class='bcats' role='group' aria-label='Categorías para sumar al recorrido'>" + allRubros().map(function (c) {
+        var on = B.rubros.indexOf(c) >= 0;
+        if (on) marked = true;
+        return "<button class='small" + (on ? " selon" : "") + "' data-act='bCat' data-c='" + esc(c) + "' aria-pressed='" + on + "'>" + (on ? "✓ " : "") + esc(c) + "</button>";
+      }).join("") + "</div>";
+    if (!marked) h += "<p class='muted'>Si no marcás ninguna, va como " + esc(bCats()[0]) + ".</p>";
   }
   B.jobs.forEach(function (job) {
     h += "<div class='card'><div class='bhead'>" + (job.thumb ? "<img src='" + job.thumb + "' alt=''>" : "") + "<div><b>" + esc(job.prenda || job.nota || "Búsqueda") + "</b><div class='muted'>" + new Date(job.t).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) + " · " +
@@ -981,6 +995,10 @@ document.addEventListener("click", function (e) {
     case "bTimon": bReadInputs(); sendToTimon(); break;
     case "bCode": bReadInputs(); saveCode(); break;
     case "bDiscard": bDiscard(); break;
+    case "bCat":
+      var cat = el.getAttribute("data-c"), idx = B.rubros.indexOf(cat);
+      if (idx < 0) B.rubros.push(cat); else B.rubros.splice(idx, 1);
+      render(); break;
     case "bAdd": bReadInputs(); addResultToRoute(id, Number(el.getAttribute("data-i"))); break;
     case "bDelJob": B.jobs = B.jobs.filter(function (j) { return j.id !== id; }); bSave(); render(); break;
     case "xDel": e.stopPropagation(); removeExtra(id); break;
@@ -988,7 +1006,6 @@ document.addEventListener("click", function (e) {
   }
 });
 document.addEventListener("input", function (e) { var t = e.target; if (t && t.id === "bNota") B.nota = t.value; else if (t && t.id === "bCodigo") B.codigoTmp = t.value; });
-document.addEventListener("change", function (e) { var t = e.target; if (t && t.id === "bRubro") B.rubro = t.value; });
 document.addEventListener("focusout", function (e) { var t = e.target; if (t && /^b(Nota|Codigo)$/.test(t.id || "")) setTimeout(function () { var a = document.activeElement; if (!(a && /^b(Nota|Codigo)$/.test(a.id || ""))) render(); }, 700); });
 $("fileCam").addEventListener("change", function () { onFiles(this); });
 $("fileGal").addEventListener("change", function () { onFiles(this); });
