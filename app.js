@@ -1012,7 +1012,9 @@ function linksHtml(links) {
 function addResultToRoute(jobId, i) {
   var job = B.jobs.filter(function (j) { return j.id === jobId; })[0]; if (!job) return;
   var r = job.resultados[i]; if (!r) return;
-  var cats = catsForResult(r);
+  var cats = (B.pick && B.pick.cats && B.pick.cats.length) ? B.pick.cats.slice() : catsForResult(r);
+  rememberCats(cats);
+  B.pick = null;
   function put(lat, lng) {
     var id = "x-" + safeName(r.nombre).toLowerCase() + "-" + Date.now().toString(36);
     var s = { id: id, nombre: r.nombre, direccion: r.direccion || "", lat: lat, lng: lng, vende: cats, nota: [r.vende, r.precio ? "Precio: " + r.precio : "", r.minimo ? "Mínimo: " + r.minimo : ""].filter(Boolean).join(" · "), web: r.link || "", links: resultLinks(r), extra: true };
@@ -1060,6 +1062,29 @@ function removeExtra(id) {
   if (ui.focusId === id) ui.focusId = null;
   refresh();
 }
+
+function pickHtml(job, r, i) {
+  var open = B.pick && B.pick.job === job.id && B.pick.i === i;
+  if (!open) {
+    return "<button class='big quiet' data-act='bAdd' data-id='" + esc(job.id) + "' data-i='" + i + "'>Sumar al recorrido</button>" +
+      "<div class='bsub'>Va como: " + esc(bCatText(catsPreview(r))) + "</div>";
+  }
+  var cats = allRubros();
+  var h = "<p><b>¿Qué vende este proveedor?</b></p><div class='bcats'>";
+  cats.forEach(function (c) {
+    var on = B.pick.cats.indexOf(c) >= 0;
+    h += "<button type='button' class='small" + (on ? " selon" : "") + "' data-act='bPick' data-c='" + esc(c) + "'>" + (on ? "✓ " : "") + esc(c) + "</button>";
+  });
+  h += "</div>";
+  if (B.pick.nueva) {
+    h += "<label class='f' for='bNuevaCat'>Nombre de la categoría</label><input id='bNuevaCat' type='text' value='" + esc(B.pick.texto || "") + "'><button class='small' data-act='bPickSave'>Agregar</button>";
+  } else {
+    h += "<button class='small' data-act='bPickNew'>Agregar categoría</button>";
+  }
+  h += "<button class='big' data-act='bPickOk' data-id='" + esc(job.id) + "' data-i='" + i + "'>Sumar con estas categorías</button>" +
+    "<button class='big quiet' data-act='bPickNo'>Cancelar</button>";
+  return h;
+}
 function resultHtml(job, r, i) {
   var link = /^https?:\/\//i.test(r.link || "") ? r.link : "";
   var where = r.en_flores ? "En Flores" + (r.direccion ? ": " + r.direccion : "") : (r.direccion || "");
@@ -1069,8 +1094,7 @@ function resultHtml(job, r, i) {
     (r.precio ? "<p><b>Precio:</b> " + esc(r.precio) + "</p>" : "") + (r.minimo ? "<p><b>Mínimo:</b> " + esc(r.minimo) + "</p>" : "") +
     (where ? "<p>" + esc(where) + "</p>" : "") +
     linksHtml(resultLinks(r)) +
-    (r.agregado ? "<p class='muted'>Ya está en el recorrido.</p>" : canMap ? "<button class='big quiet' data-act='bAdd' data-id='" + esc(job.id) + "' data-i='" + i + "'>Sumar al recorrido</button>" +
-      "<div class='bsub'>Va como: " + esc(bCatText(catsPreview(r))) + "</div>" : "") + "</div>";
+    (r.agregado ? "<p class='muted'>Ya está en el recorrido.</p>" : canMap ? pickHtml(job, r, i) : "") + "</div>";
 }
 function renderBuscar() {
   var h = "<div class='card'><h2>Buscar proveedor por foto</h2><p class='muted'>Sacale una foto a la prenda (o a una foto de Instagram) y te busco mayoristas parecidos.</p>";
@@ -1085,7 +1109,7 @@ function renderBuscar() {
   }
   if (B.msg) h += "<div class='card ok'><p>" + esc(B.msg) + "</p></div>";
   h += "</div>";
-  if (B.jobs.length) {
+  if (false && B.jobs.length) {
     var marked = false;
     h += "<label class='f'>Si sumás uno al recorrido, va como (podés marcar varias)</label>" +
       "<div class='bcats' role='group' aria-label='Categorías para sumar al recorrido'>" + allRubros().map(function (c) {
@@ -1582,7 +1606,43 @@ document.addEventListener("click", function (e) {
       var cat = el.getAttribute("data-c"), idx = B.rubros.indexOf(cat);
       if (idx < 0) B.rubros.push(cat); else B.rubros.splice(idx, 1);
       render(); break;
-    case "bAdd": bReadInputs(); addResultToRoute(id, Number(el.getAttribute("data-i"))); break;
+    case "bAdd":
+      bReadInputs();
+      (function () {
+        var job = B.jobs.filter(function (j) { return j.id === id; })[0];
+        var i = Number(el.getAttribute("data-i"));
+        var r = job && job.resultados[i];
+        if (!r) return;
+        B.pick = { job: id, i: i, cats: catsPreview(r).slice(), nueva: false, texto: "" };
+        render();
+      })();
+      break;
+    case "bPick":
+      if (!B.pick) break;
+      (function () {
+        var c = el.getAttribute("data-c"), ix = B.pick.cats.indexOf(c);
+        if (ix < 0) B.pick.cats.push(c); else B.pick.cats.splice(ix, 1);
+        render();
+      })();
+      break;
+    case "bPickNew": if (B.pick) { B.pick.nueva = true; render(); } break;
+    case "bPickSave":
+      if (!B.pick) break;
+      (function () {
+        var inp = $("bNuevaCat");
+        var c = ((inp && inp.value) || "").trim();
+        if (!c) return;
+        rememberCats([c]);
+        if (B.pick.cats.indexOf(c) < 0) B.pick.cats.push(c);
+        B.pick.nueva = false; B.pick.texto = "";
+        render();
+      })();
+      break;
+    case "bPickOk":
+      if (!B.pick || !B.pick.cats.length) { B.msg = "Elegí al menos una categoría."; render(); break; }
+      addResultToRoute(id, Number(el.getAttribute("data-i")));
+      break;
+    case "bPickNo": B.pick = null; render(); break;
     case "bDelJob": B.jobs = B.jobs.filter(function (j) { return j.id !== id; }); bSave(); render(); break;
     case "xDel": e.stopPropagation(); removeExtra(id); break;
     case "delStore": e.stopPropagation(); deleteStore(id); break;
