@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#1f4fa3">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Compras Flores">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="style.css">
+<title>Compras en Flores</title>
+</head>
+<body>
+<header id="top">
+  <div class="title">Compras en Flores</div>
+  <div id="totalTop" class="totalTop"></div>
+</header>
+<div id="mapWrap">
+  <div id="map" aria-label="Mapa de Flores con los locales"></div>
+  <button id="centerBtn" class="mapBtn" hidden>Centrar en mí</button>
+</div>
+<main id="panel">
+  <section id="tab-ahora" class="tab"></section>
+  <section id="tab-lista" class="tab" hidden></section>
+  <section id="tab-gastos" class="tab" hidden></section>
+  <section id="tab-locales" class="tab" hidden></section>
+</main>
+<nav id="tabs">
+  <button data-tab="ahora" class="on">Ahora</button>
+  <button data-tab="lista">Lista</button>
+  <button data-tab="gastos">Gastos</button>
+  <button data-tab="locales">Locales</button>
+</nav>
+<div id="sheet" hidden></div>
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

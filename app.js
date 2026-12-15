@@ -1,0 +1,525 @@
+(function () {
+"use strict";
+var KEY = "compras-flores-app-v1";
+var DATA = null, WALK = null, G = null;
+var map, tileLayer, pinLayer, routeLine, meMarker, meAcc, parkMarker;
+var S = load();
+var ui = {
+  tab: "ahora", focusId: null, gpsOn: false, gps: null, gpsErr: "", heading: null, follow: true,
+  backToCar: false, arrived: null, notified: null, watchId: null, wake: null, lastRouteKey: "", msg: ""
+};
+var cache = { route: [], legs: [], navLegs: [], start: null, startSrc: "parking" };
+
+// ---------- almacenamiento ----------
+function emptyState() { return { purchases: [], status: {}, catState: {}, catsAdded: [], catsRemoved: [], manualPos: null }; }
+function load() {
+  try { var raw = localStorage.getItem(KEY); if (raw) { var o = JSON.parse(raw); var e = emptyState(); for (var k in e) if (o[k] === undefined) o[k] = e[k]; return o; } } catch (err) {}
+  return emptyState();
+}
+var storageOk = true;
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (err) { storageOk = false; } }
+
+// ---------- utilidades ----------
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+function money(n) { return "$" + Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, "."); }
+function newId() { return "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function metersLabel(m) { if (m < 1000) return Math.max(5, Math.round(m / 5) * 5) + " m"; return (m / 1000).toFixed(1).replace(".", ",") + " km"; }
+function minutes(m) { return Math.max(1, Math.round(m / 80)); }
+var PALETTE = ["#2f7fe0", "#e08a1e", "#16a085", "#c0398a", "#7a5cd6", "#c9a400", "#d1493f"];
+
+// ---------- geometría (metros alrededor del estacionamiento) ----------
+var LAT0 = -34.6288, LNG0 = -58.4748, KX = 111320 * Math.cos(LAT0 * Math.PI / 180), KY = 110574;
+function toXY(p) { return [(p.lng - LNG0) * KX, -(p.lat - LAT0) * KY]; }
+function fromXY(q) { return { lat: LAT0 - q[1] / KY, lng: LNG0 + q[0] / KX }; }
+function euclid(a, b) { var A = toXY(a), B = toXY(b); return Math.hypot(A[0] - B[0], A[1] - B[1]); }
+function manh(a, b) { var A = toXY(a), B = toXY(b); return Math.abs(A[0] - B[0]) + Math.abs(A[1] - B[1]); }
+function bearing(a, b) { var A = toXY(a), B = toXY(b); return (Math.atan2(B[0] - A[0], -(B[1] - A[1])) * 180 / Math.PI + 360) % 360; }
+function compassName(b) { return ["norte", "noreste", "este", "sureste", "sur", "suroeste", "oeste", "noroeste"][Math.round(b / 45) % 8]; }
+
+// ---------- ruta optimizada (vecino más cercano + 2-opt) ----------
+function pathLen(s, arr) { var t = 0, prev = s; for (var i = 0; i < arr.length; i++) { if (prev) t += manh(prev, arr[i]); prev = arr[i]; } return t; }
+function nearest(s, pts, first) {
+  var left = pts.slice(), out = [], cur = s;
+  if (first) { out.push(first); left.splice(left.indexOf(first), 1); cur = first; }
+  while (left.length) {
+    var bi = 0, bd = Infinity;
+    for (var i = 0; i < left.length; i++) { var d = cur ? manh(cur, left[i]) : 0; if (d < bd) { bd = d; bi = i; } }
+    var nx = left.splice(bi, 1)[0]; out.push(nx); cur = nx;
+  }
+  return out;
+}
+function twoOpt(s, arr) {
+  var best = arr.slice(), bl = pathLen(s, best), improved = true, guard = 0;
+  while (improved && guard++ < 50) {
+    improved = false;
+    for (var i = 0; i < best.length - 1; i++) for (var j = i + 1; j < best.length; j++) {
+      var c = best.slice(0, i).concat(best.slice(i, j + 1).reverse(), best.slice(j + 1));
+      var l = pathLen(s, c);
+      if (l + 1e-6 < bl) { best = c; bl = l; improved = true; }
+    }
+  }
+  return best;
+}
+function planRoute(start, pts) {
+  if (pts.length < 2) return pts.slice();
+  if (start) return twoOpt(start, nearest(start, pts));
+  var best = [], bl = Infinity;
+  pts.forEach(function (f) { var r = twoOpt(null, nearest(null, pts, f)), l = pathLen(null, r); if (l < bl) { bl = l; best = r; } });
+  return best;
+}
+
+// ---------- camino por las calles (grafo de OpenStreetMap) ----------
+function buildGraph() {
+  var nodes = [], idx = {}, edges = [];
+  function idOf(lat, lng) {
+    var k = lat + "," + lng;
+    if (idx[k] !== undefined) return idx[k];
+    var q = toXY({ lat: lat, lng: lng });
+    nodes.push({ x: q[0], y: q[1], adj: [] }); idx[k] = nodes.length - 1; return idx[k];
+  }
+  (WALK.ways || []).forEach(function (w) {
+    for (var j = 0; j + 1 < w.length; j++) {
+      var a = idOf(w[j][0], w[j][1]), b = idOf(w[j + 1][0], w[j + 1][1]);
+      if (a === b) continue;
+      var d = Math.hypot(nodes[a].x - nodes[b].x, nodes[a].y - nodes[b].y);
+      nodes[a].adj.push({ to: b, w: d }); nodes[b].adj.push({ to: a, w: d }); edges.push([a, b]);
+    }
+  });
+  G = { nodes: nodes, edges: edges };
+}
+function snap(p) {
+  var q = toXY(p), best = { e: -1, x: q[0], y: q[1], d: Infinity };
+  for (var i = 0; i < G.edges.length; i++) {
+    var A = G.nodes[G.edges[i][0]], B = G.nodes[G.edges[i][1]];
+    var dx = B.x - A.x, dy = B.y - A.y, L = dx * dx + dy * dy;
+    var t = L ? ((q[0] - A.x) * dx + (q[1] - A.y) * dy) / L : 0; t = Math.max(0, Math.min(1, t));
+    var x = A.x + t * dx, y = A.y + t * dy, dd = Math.hypot(q[0] - x, q[1] - y);
+    if (dd < best.d) best = { e: i, x: x, y: y, d: dd };
+  }
+  return best;
+}
+function Heap() { this.a = []; }
+Heap.prototype.push = function (k, v) { var a = this.a; a.push([k, v]); var i = a.length - 1; while (i > 0) { var p = (i - 1) >> 1; if (a[p][0] <= a[i][0]) break; var t = a[p]; a[p] = a[i]; a[i] = t; i = p; } };
+Heap.prototype.pop = function () { var a = this.a, top = a[0], last = a.pop(); if (a.length) { a[0] = last; var i = 0; for (;;) { var l = 2 * i + 1, r = l + 1, m = i; if (l < a.length && a[l][0] < a[m][0]) m = l; if (r < a.length && a[r][0] < a[m][0]) m = r; if (m === i) break; var t = a[m]; a[m] = a[i]; a[i] = t; i = m; } } return top; };
+Heap.prototype.size = function () { return this.a.length; };
+// Devuelve { pts: [[x,y]...], len, ok }. Si no hay camino por calles, línea recta.
+function walkPath(from, to) {
+  var straight = { pts: [toXY(from), toXY(to)], len: euclid(from, to) * 1.25, ok: false };
+  if (!G || !G.edges.length) return straight;
+  var sf = snap(from), st = snap(to);
+  if (sf.e < 0 || st.e < 0 || sf.d > 150 || st.d > 150) return straight;
+  var N = G.nodes.length, S_ = N, T_ = N + 1;
+  var ef = G.edges[sf.e], et = G.edges[st.e];
+  var sameEdge = sf.e === st.e || (ef[0] === et[1] && ef[1] === et[0]);
+  var exS = ef.map(function (v) { return { to: v, w: Math.hypot(G.nodes[v].x - sf.x, G.nodes[v].y - sf.y) }; });
+  var exT = {}; et.forEach(function (v) { exT[v] = Math.hypot(G.nodes[v].x - st.x, G.nodes[v].y - st.y); });
+  var dist = new Float64Array(N + 2).fill(Infinity), prev = new Int32Array(N + 2).fill(-1);
+  var h = new Heap(); dist[S_] = 0; h.push(0, S_);
+  while (h.size()) {
+    var top = h.pop(), d = top[0], u = top[1];
+    if (d > dist[u]) continue;
+    if (u === T_) break;
+    var nb = u === S_ ? exS.slice() : G.nodes[u].adj.slice();
+    if (u === S_ && sameEdge) nb.push({ to: T_, w: Math.hypot(sf.x - st.x, sf.y - st.y) });
+    if (u !== S_ && exT[u] !== undefined) nb.push({ to: T_, w: exT[u] });
+    for (var i = 0; i < nb.length; i++) { var nd = d + nb[i].w; if (nd < dist[nb[i].to]) { dist[nb[i].to] = nd; prev[nb[i].to] = u; h.push(nd, nb[i].to); } }
+  }
+  if (!isFinite(dist[T_])) return straight;
+  var chain = [], cur = T_;
+  while (cur >= 0) { chain.push(cur); cur = prev[cur]; }
+  chain.reverse();
+  var pts = [toXY(from), [sf.x, sf.y]];
+  chain.forEach(function (c) { if (c === S_) return; if (c === T_) pts.push([st.x, st.y]); else pts.push([G.nodes[c].x, G.nodes[c].y]); });
+  pts.push(toXY(to));
+  return { pts: pts, len: dist[T_] + sf.d + st.d, ok: true };
+}
+
+// ---------- datos derivados ----------
+function stores() { return DATA.locales; }
+function storeById(id) { for (var i = 0; i < DATA.locales.length; i++) if (DATA.locales[i].id === id) return DATA.locales[i]; return null; }
+function rubros() { var r = DATA.rubros.concat(S.catsAdded).filter(function (c) { return S.catsRemoved.indexOf(c) < 0; }); return r; }
+function allRubros() { var r = rubros(); S.purchases.forEach(function (p) { if (r.indexOf(p.cat) < 0) r.push(p.cat); }); return r; }
+function stOf(id) { return S.status[id] ? S.status[id].s : "pending"; }
+function missing() { return rubros().filter(function (c) { return !(S.catState[c] && S.catState[c].done); }); }
+function lookingFor(s) { var m = missing(); return (s.vende || []).filter(function (c) { return m.indexOf(c) >= 0; }); }
+function spentBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.amount; }, 0); }
+function unitsBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.qty; }, 0); }
+function totalSpent() { return S.purchases.reduce(function (a, p) { return a + p.amount; }, 0); }
+function totalUnits() { return S.purchases.reduce(function (a, p) { return a + p.qty; }, 0); }
+function parking() { return DATA.salida; }
+function nearZone(p) { return euclid(p, parking()) < 3000; }
+
+// Punto de partida: GPS (si está en Flores) > último local marcado / elegido a mano > estacionamiento.
+function currentStart() {
+  var cand = [];
+  if (ui.gps && nearZone(ui.gps)) return { lat: ui.gps.lat, lng: ui.gps.lng, src: "gps" };
+  var last = null;
+  Object.keys(S.status).forEach(function (id) { var st = S.status[id]; if (st.s !== "pending" && (!last || st.t > last.t) && storeById(id)) last = { id: id, t: st.t }; });
+  var best = null;
+  if (last) { var ls = storeById(last.id); best = { lat: ls.lat, lng: ls.lng, t: last.t, src: "local", id: ls.id }; }
+  if (S.manualPos && (!best || S.manualPos.t >= best.t)) best = { lat: S.manualPos.lat, lng: S.manualPos.lng, t: S.manualPos.t, src: "local", id: S.manualPos.id };
+  void cand;
+  if (best) return best;
+  return { lat: parking().lat, lng: parking().lng, src: "parking" };
+}
+
+function recompute(force) {
+  var start = currentStart();
+  var elig = stores().filter(function (s) { return stOf(s.id) === "pending" && lookingFor(s).length > 0; });
+  var key = [Math.round(toXY(start)[0] / 15), Math.round(toXY(start)[1] / 15), elig.map(function (s) { return s.id; }).join(","), ui.backToCar ? "car" : "", DATA.locales.length].join("|");
+  cache.start = start;
+  if (!force && key === ui.lastRouteKey) return false;
+  ui.lastRouteKey = key;
+  cache.route = planRoute(start, elig);
+  cache.navLegs = [];
+  var prev = start;
+  cache.route.forEach(function (s) { cache.navLegs.push(walkPath(prev, s)); prev = s; });
+  cache.legs = cache.navLegs.map(function (l) { return l.len; });
+  return true;
+}
+function nextStop() { return cache.route[0] || null; }
+function focusStore() { return (ui.focusId && storeById(ui.focusId)) || nextStop(); }
+
+// ---------- mapa ----------
+function initMap() {
+  map = L.map("map", { zoomControl: false, attributionControl: true });
+  L.control.zoom({ position: "topright" }).addTo(map);
+  tileLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; colaboradores de <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a>" }).addTo(map);
+  pinLayer = L.layerGroup().addTo(map);
+  var p = parking();
+  map.setView([p.lat, p.lng], 16);
+  map.attributionControl.setPrefix(false);
+  map.on("dragstart", function () { if (ui.gpsOn && ui.follow) { ui.follow = false; $("centerBtn").hidden = false; } });
+}
+function pinColor(s) { var l = lookingFor(s)[0]; var i = l ? rubros().indexOf(l) : 0; return PALETTE[(i < 0 ? 0 : i) % PALETTE.length]; }
+function drawMap(fit) {
+  pinLayer.clearLayers();
+  var f = focusStore();
+  var pk = parking();
+  L.marker([pk.lat, pk.lng], { icon: L.divIcon({ className: "", html: "<div class='parkp'>P</div>", iconSize: [32, 32], iconAnchor: [16, 16] }), zIndexOffset: 500 }).addTo(pinLayer).bindPopup("<b>" + esc(pk.nombre) + "</b><br>" + esc(pk.direccion));
+  var n = 0;
+  var order = cache.route.concat(stores().filter(function (s) { return cache.route.indexOf(s) < 0; }));
+  order.forEach(function (s) {
+    var inRoute = cache.route.indexOf(s) >= 0;
+    n++;
+    var sel = f && f.id === s.id;
+    var cls = "pin" + (inRoute ? "" : " done") + (sel ? " sel" : "");
+    var sz = sel ? 38 : 30;
+    var m = L.marker([s.lat, s.lng], { icon: L.divIcon({ className: "", html: "<div class='" + cls + "' style='background:" + (inRoute ? pinColor(s) : "#8a8a8a") + "'>" + n + "</div>", iconSize: [sz, sz], iconAnchor: [sz / 2, sz / 2] }), zIndexOffset: sel ? 900 : inRoute ? 300 : 0 });
+    m.on("click", function () { ui.focusId = s.id; ui.msg = ""; refresh(); });
+    m.addTo(pinLayer);
+  });
+  if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+  var pts = null;
+  if (ui.backToCar && cache.start) { var cp = walkPath(cache.start, parking()); pts = cp.pts; }
+  else if (cache.navLegs.length) { pts = []; cache.navLegs.forEach(function (l) { pts = pts.concat(l.pts); }); }
+  if (pts && pts.length > 1) {
+    routeLine = L.polyline(pts.map(function (q) { var p = fromXY(q); return [p.lat, p.lng]; }), { color: ui.backToCar ? "#1f4fa3" : "#1a73e8", weight: 5, opacity: 0.8, dashArray: "9 8" }).addTo(map);
+  }
+  if (fit && !ui.gpsOn) {
+    var pp = [[pk.lat, pk.lng]].concat(stores().map(function (s) { return [s.lat, s.lng]; }));
+    map.fitBounds(pp, { padding: [24, 24] });
+  }
+}
+function updateMeMarker() {
+  if (!ui.gps) {
+    if (meMarker) { map.removeLayer(meMarker); meMarker = null; }
+    if (meAcc) { map.removeLayer(meAcc); meAcc = null; }
+    return;
+  }
+  var ll = [ui.gps.lat, ui.gps.lng];
+  if (!meMarker) meMarker = L.marker(ll, { icon: L.divIcon({ className: "", html: "<div class='me'></div>", iconSize: [20, 20], iconAnchor: [10, 10] }), zIndexOffset: 1000, interactive: false }).addTo(map);
+  else meMarker.setLatLng(ll);
+  var r = Math.min(ui.gps.acc || 0, 200);
+  if (!meAcc) meAcc = L.circle(ll, { radius: r, color: "#1a73e8", weight: 1, fillOpacity: 0.12, interactive: false }).addTo(map);
+  else { meAcc.setLatLng(ll); meAcc.setRadius(r); }
+  if (ui.follow && ui.gpsOn) { var z = Math.max(map.getZoom(), 18); map.setView(ll, z, { animate: true }); }
+}
+function flyTo(s) { map.setView([s.lat, s.lng], Math.max(map.getZoom(), 17), { animate: true }); }
+
+// ---------- GPS ----------
+function startGps() {
+  ui.gpsErr = "";
+  if (!navigator.geolocation) { ui.gpsErr = "Este navegador no tiene ubicación. Abrilo en Chrome, o elegí abajo en qué local estás."; refresh(); return; }
+  try {
+    var DOE = window.DeviceOrientationEvent;
+    if (DOE && typeof DOE.requestPermission === "function") DOE.requestPermission().catch(function () {});
+  } catch (e) {}
+  ui.gpsOn = true; ui.follow = true; $("centerBtn").hidden = true;
+  if (ui.watchId !== null) navigator.geolocation.clearWatch(ui.watchId);
+  ui.watchId = navigator.geolocation.watchPosition(onPos, onPosErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 25000 });
+  try { if (navigator.wakeLock) navigator.wakeLock.request("screen").then(function (w) { ui.wake = w; }).catch(function () {}); } catch (e) {}
+  window.addEventListener("deviceorientationabsolute", onOri, true);
+  window.addEventListener("deviceorientation", onOri, true);
+  refresh();
+}
+function stopGps() {
+  if (ui.watchId !== null) navigator.geolocation.clearWatch(ui.watchId);
+  ui.watchId = null; ui.gpsOn = false; ui.gps = null; ui.heading = null; ui.arrived = null; ui.notified = null; ui.gpsErr = "";
+  try { if (ui.wake) ui.wake.release(); } catch (e) {}
+  ui.wake = null;
+  window.removeEventListener("deviceorientationabsolute", onOri, true);
+  window.removeEventListener("deviceorientation", onOri, true);
+  $("centerBtn").hidden = true;
+  updateMeMarker(); recompute(true); drawMap(false); render();
+}
+function onPos(pos) {
+  ui.gps = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy || 0, t: Date.now() };
+  ui.gpsErr = "";
+  refresh(true);
+}
+function onPosErr(err) {
+  if (err.code === 1) ui.gpsErr = "Falta el permiso de ubicación. Tocá el candado de la barra de Chrome (o Ajustes del sitio) y permití la ubicación; después tocá Iniciar GPS. Mientras tanto elegí abajo en qué local estás.";
+  else if (err.code === 3) ui.gpsErr = "La ubicación tarda en llegar. Salí a un lugar abierto y esperá unos segundos.";
+  else ui.gpsErr = "No se pudo leer la ubicación. Probá de nuevo o elegí abajo en qué local estás.";
+  render();
+}
+function onOri(ev) {
+  var h = null;
+  if (typeof ev.webkitCompassHeading === "number" && isFinite(ev.webkitCompassHeading)) h = ev.webkitCompassHeading;
+  else if (ev.absolute && typeof ev.alpha === "number") h = (360 - ev.alpha) % 360;
+  if (h === null) return;
+  if (ui.heading === null || Math.abs(((h - ui.heading + 540) % 360) - 180) >= 4) { ui.heading = h; var a = $("arrowG"); if (a) a.setAttribute("transform", "rotate(" + arrowRot().toFixed(0) + " 46 46)"); }
+}
+function aimPoint(from, target) {
+  var path = walkPath(from, target);
+  if (path.ok) for (var i = 0; i < path.pts.length; i++) { var p = fromXY(path.pts[i]); if (euclid(from, p) > 12) return p; }
+  return target;
+}
+function arrowRot() {
+  var f = focusStore();
+  if (!f || !ui.gps) return 0;
+  var b = bearing(ui.gps, aimPoint(ui.gps, f));
+  return ui.heading !== null ? (b - ui.heading + 360) % 360 : b;
+}
+function checkArrival() {
+  if (!ui.gps) { ui.arrived = null; return; }
+  var best = null, bd = 31;
+  cache.route.forEach(function (s) { var d = euclid(ui.gps, s); if (d < bd) { bd = d; best = s; } });
+  if (best) {
+    ui.arrived = best.id;
+    if (ui.notified !== best.id) {
+      ui.notified = best.id; ui.focusId = best.id; ui.tab = "ahora"; showTab();
+      try { if (navigator.vibrate) navigator.vibrate([250, 120, 250]); } catch (e) {}
+    }
+  } else if (ui.arrived) {
+    var a = storeById(ui.arrived);
+    if (!a || euclid(ui.gps, a) > 50) ui.arrived = null;
+  }
+}
+
+// ---------- acciones ----------
+function setStatus(id, s) { S.status[id] = { s: s, t: Date.now() }; save(); ui.focusId = null; ui.arrived = null; ui.notified = null; }
+function doNotFound() { var f = focusStore(); if (!f) return; setStatus(f.id, "notfound"); ui.msg = "Anotado: no encontraste en " + f.nombre + ". Ruta recalculada."; refresh(); }
+function openBuy() {
+  var f = focusStore(); if (!f) return;
+  var l = lookingFor(f), cats = allRubros();
+  var first = l[0] || (f.vende || [])[0] || cats[0];
+  var sheet = $("sheet");
+  sheet.innerHTML = "<div class='box'><h2 style='margin:0 0 6px'>Compré en " + esc(f.nombre) + "</h2>" +
+    "<label class='f'>¿Qué compraste?</label><select id='bCat'>" + cats.map(function (c) { return "<option" + (c === first ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("") + "</select>" +
+    "<label class='f'>Monto gastado ($)</label><input id='bAmt' type='number' inputmode='decimal' placeholder='80000'>" +
+    "<label class='f'>Cantidad de prendas</label><input id='bQty' type='number' inputmode='numeric' value='1'>" +
+    "<label class='f'>Nota (opcional)</label><input id='bNote' type='text'>" +
+    "<label class='chk'><input id='bDone' type='checkbox' checked> Ya conseguí todo de este rubro</label>" +
+    "<div id='bErr' class='muted' style='color:#a32020'></div>" +
+    "<button class='big good' data-act='buySave'>Guardar compra</button><button class='big quiet' data-act='buyCancel'>Cancelar</button></div>";
+  sheet.hidden = false;
+}
+function saveBuy() {
+  var f = focusStore(); if (!f) return;
+  var cat = $("bCat").value, amt = Number(String($("bAmt").value).replace(",", ".")), qty = Number(String($("bQty").value).replace(",", "."));
+  if (!cat || !isFinite(amt) || amt <= 0) { $("bErr").textContent = "Poné cuánto gastaste."; return; }
+  var t = Date.now();
+  S.purchases.push({ id: newId(), storeId: f.id, cat: cat, amount: amt, qty: isFinite(qty) && qty > 0 ? qty : 1, note: $("bNote").value, t: t });
+  S.status[f.id] = { s: "bought", t: t };
+  var done = $("bDone").checked;
+  if (done) S.catState[cat] = { done: true, t: t };
+  save(); $("sheet").hidden = true;
+  ui.focusId = null; ui.arrived = null; ui.notified = null;
+  ui.msg = "Guardado: " + money(amt) + " en " + cat + " (" + f.nombre + ")." + (done ? " " + cat + " conseguido, ruta recalculada." : "");
+  refresh();
+}
+function backPending(id) { S.status[id] = { s: "pending", t: Date.now() }; save(); ui.msg = ""; refresh(); }
+function toggleCat(c, done) { S.catState[c] = { done: done, t: Date.now() }; save(); refresh(); }
+function addCat() { var el = $("newCat"); var c = (el.value || "").trim(); if (!c || allRubros().indexOf(c) >= 0) return; S.catsAdded.push(c); S.catsRemoved = S.catsRemoved.filter(function (x) { return x !== c; }); save(); el.value = ""; refresh(); }
+function delCat(c) { S.catsAdded = S.catsAdded.filter(function (x) { return x !== c; }); if (S.catsRemoved.indexOf(c) < 0) S.catsRemoved.push(c); save(); refresh(); }
+function delPurchase(id) { S.purchases = S.purchases.filter(function (p) { return p.id !== id; }); save(); refresh(); }
+function setManual(id) { var s = storeById(id); if (!s) return; S.manualPos = { lat: s.lat, lng: s.lng, t: Date.now(), id: s.id }; save(); refresh(); }
+function summaryText() {
+  var lines = ["Compras en Flores - " + new Date().toLocaleDateString("es-AR"), "Total: " + money(totalSpent()) + " (" + totalUnits() + " prendas)"];
+  allRubros().forEach(function (c) { if (spentBy(c)) lines.push("- " + c + ": " + money(spentBy(c)) + " / " + unitsBy(c) + " u."); });
+  lines.push("", "Detalle:");
+  S.purchases.forEach(function (p) { var s = storeById(p.storeId); lines.push("- " + p.cat + " | " + money(p.amount) + " | " + p.qty + " u. | " + (s ? s.nombre : p.storeId) + (p.note ? " | " + p.note : "")); });
+  return lines.join("\n");
+}
+function copySummary() {
+  var txt = summaryText();
+  function fallback() { var ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); ui.msg = "Resumen copiado."; } catch (e) { ui.msg = "No pude copiar."; } document.body.removeChild(ta); render(); }
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(function () { ui.msg = "Resumen copiado."; render(); }, fallback); else fallback();
+}
+function gmapsUrl(list) {
+  if (!list.length) return "https://www.google.com/maps";
+  var d = list[list.length - 1], wp = list.slice(0, -1).map(function (s) { return s.lat + "," + s.lng; }).join("%7C");
+  return "https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=" + d.lat + "," + d.lng + (wp ? "&waypoints=" + wp : "");
+}
+
+// ---------- pantalla ----------
+function statusTag(id) { var s = stOf(id); return s === "bought" ? "<span class='tag bought'>Compré</span>" : s === "notfound" ? "<span class='tag notfound'>No encontré</span>" : ""; }
+function legendHtml() {
+  var cats = []; cache.route.forEach(function (s) { var c = lookingFor(s)[0]; if (c && cats.indexOf(c) < 0) cats.push(c); });
+  var h = cats.map(function (c) { return "<span><i style='background:" + PALETTE[Math.max(0, rubros().indexOf(c)) % PALETTE.length] + "'></i>" + esc(c) + "</span>"; }).join("");
+  return "<div class='legend'>" + h + "<span><i style='background:#8a8a8a'></i>Ya fui / no hace falta</span><span><i style='background:#1f4fa3;border-radius:3px'></i>P Estacionamiento</span></div>";
+}
+function renderAhora() {
+  var f = focusStore(), r = cache.route, h = "";
+  var gpsBtn = ui.gpsOn ? "<button class='big quiet' data-act='gpsOff'>Detener GPS</button>" : "<button class='big' data-act='gpsOn'>Iniciar GPS</button>";
+  h += gpsBtn;
+  if (ui.gpsErr) h += "<div class='card err'><p>" + esc(ui.gpsErr) + "</p></div>";
+  if (ui.gpsOn && !ui.gps && !ui.gpsErr) h += "<div class='card'><p>Buscando tu ubicación… Si Chrome pregunta, tocá Permitir.</p></div>";
+  if (ui.gps && !nearZone(ui.gps)) h += "<div class='card warn'><p>Estás lejos de Flores (" + metersLabel(euclid(ui.gps, parking())) + "). La ruta sale del estacionamiento hasta que llegues.</p></div>";
+  if (ui.msg) h += "<div class='card ok'><p>" + esc(ui.msg) + "</p></div>";
+  if (ui.backToCar && cache.start) {
+    var cp = walkPath(cache.start, parking());
+    h += "<div class='card'><h2>Volver al auto</h2><p>" + esc(parking().nombre) + ", " + esc(parking().direccion) + "</p><p><b>" + metersLabel(cp.len) + "</b> · unos " + minutes(cp.len) + " min caminando " + (cp.ok ? "(por las calles)" : "(en línea recta)") + "</p></div>" +
+      "<button class='big quiet' data-act='car'>Seguir con las compras</button>";
+  } else {
+    if (ui.arrived && f && ui.arrived === f.id) {
+      h += "<div class='card ok'><h2>Llegaste a " + esc(f.nombre) + "</h2><p>Marcá si compraste o no encontraste y sigo con el próximo local.</p></div>";
+    } else if (f && ui.gps && nearZone(ui.gps)) {
+      var p = walkPath(ui.gps, f), rot = arrowRot(), b = bearing(ui.gps, aimPoint(ui.gps, f));
+      h += "<div class='card'><div class='nav'><svg class='arrow' viewBox='0 0 92 92'><circle cx='46' cy='46' r='43' fill='#f1efe9' stroke='#cfcbc2'/>" +
+        (ui.heading === null ? "<text x='46' y='15' font-size='12' font-weight='700' text-anchor='middle' fill='#555'>N</text>" : "") +
+        "<g id='arrowG' transform='rotate(" + rot.toFixed(0) + " 46 46)'><path d='M46 12 L66 60 L46 50 L26 60 Z' fill='#1a73e8' stroke='#1a73e8' stroke-linejoin='round'/></g></svg>" +
+        "<div><div class='t'>" + esc(f.nombre) + "</div><div class='t'>" + metersLabel(p.len) + " · " + minutes(p.len) + " min</div>" +
+        "<div class='muted'>" + (ui.heading !== null ? "La flecha marca hacia dónde ir." : "Andá hacia el " + compassName(b) + " (la flecha es respecto del norte, N arriba).") + " " + (p.ok ? "Camino por las calles." : "Línea recta.") + "</div>" +
+        "<div class='muted'>Precisión del GPS: ~" + Math.round(ui.gps.acc) + " m</div></div></div></div>";
+    }
+    if (f) {
+      var lf = lookingFor(f);
+      var isNext = r[0] && r[0].id === f.id;
+      h += "<div class='card'><h2>" + esc(f.nombre) + (isNext ? " · próxima parada" : "") + "</h2><p>" + esc(f.direccion) + "</p>" +
+        (lf.length ? "<p>Buscás acá: <b>" + esc(lf.join(", ")) + "</b></p>" : "<p>Vende: " + esc((f.vende || []).join(", ")) + "</p>") +
+        (f.nota ? "<p class='muted'>" + esc(f.nota) + "</p>" : "") + (f.horario ? "<p class='muted'>Horario: " + esc(f.horario) + "</p>" : "") +
+        (f.web ? "<p><a class='lnk' href='" + esc(f.web) + "' target='_blank' rel='noopener'>Ver su publicación</a></p>" : "") +
+        (stOf(f.id) !== "pending" ? "<p>Estado: " + statusTag(f.id) + "</p>" : "") + "</div>";
+      if (stOf(f.id) === "pending") h += "<button class='big good' data-act='buy'>Compré</button><button class='big quiet' data-act='nf'>No encontré</button>";
+      else h += "<button class='big quiet' data-act='pend' data-id='" + esc(f.id) + "'>Volver a pendiente</button>";
+      if (!isNext && r[0]) h += "<button class='small' data-act='route'>Volver a la ruta (próximo: " + esc(r[0].nombre) + ")</button>";
+    } else if (missing().length === 0) h += "<div class='card ok'><p>Ya conseguiste todo lo de la lista. ¡Buen viaje de vuelta!</p></div>";
+    else h += "<div class='card'><p>Ningún local cargado vende lo que falta.</p></div>";
+    h += "<button class='big quiet' data-act='car'>Volver al auto</button>";
+  }
+  if (r.length) {
+    h += "<div class='card'><h2>Ruta</h2><p class='muted'>" + metersLabel(cache.legs.reduce(function (a, b) { return a + b; }, 0)) + " · unos " + minutes(cache.legs.reduce(function (a, b) { return a + b; }, 0)) + " min caminando. Sale de: " + (cache.start.src === "gps" ? "tu ubicación" : cache.start.src === "parking" ? esc(parking().nombre) : esc((storeById(cache.start.id) || {}).nombre || "el último local")) + ".</p>";
+    r.forEach(function (s, i) { h += "<div class='row' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b><span class='num'>" + (i + 1) + "</span>" + esc(s.nombre) + "</b><span class='muted'>" + esc(lookingFor(s).join(", ")) + "</span></div><span class='muted'>" + metersLabel(cache.legs[i]) + "</span></div>"; });
+    h += "</div>";
+  }
+  h += legendHtml();
+  h += "<details><summary>Si el GPS no anda</summary><label class='f'>Elegí en qué local estás</label><select id='manualSel'><option value=''>—</option>" + stores().map(function (s) { return "<option value='" + esc(s.id) + "'>" + esc(s.nombre) + "</option>"; }).join("") + "</select>" +
+    (r.length ? "<a class='big quiet' style='text-decoration:none;text-align:center' target='_blank' rel='noopener' href='" + esc(gmapsUrl(r.slice(0, 5))) + "'>Abrir ruta en Google Maps (caminando)</a>" : "") + "</details>";
+  if (!storageOk) h += "<div class='card warn'><p>Este navegador no está guardando lo que cargues.</p></div>";
+  return h;
+}
+function renderLista() {
+  var h = "<div class='card'><h2>Lista de compras</h2><p class='muted'>Tildá lo que ya conseguiste: la ruta se recalcula sola.</p>";
+  allRubros().forEach(function (c) {
+    var done = !!(S.catState[c] && S.catState[c].done);
+    h += "<div class='row'><label class='chk l'><input type='checkbox' data-act='cat' data-c='" + esc(c) + "'" + (done ? " checked" : "") + "> <span><b>" + esc(c) + "</b><span class='muted'>" + (spentBy(c) ? money(spentBy(c)) + " · " + unitsBy(c) + " u." : "sin compras") + "</span></span></label>" +
+      (rubros().indexOf(c) >= 0 ? "<button class='small' data-act='delcat' data-c='" + esc(c) + "'>Quitar</button>" : "") + "</div>";
+  });
+  h += "</div><label class='f'>Agregar rubro</label><input id='newCat' type='text' placeholder='Camisas'><button class='big quiet' data-act='addcat'>Agregar</button>";
+  return h;
+}
+function renderGastos() {
+  var total = totalSpent(), h = "<div class='card'><h2>" + money(total) + "</h2><p class='muted'>" + totalUnits() + " prendas en " + S.purchases.length + " compras</p>";
+  var cats = allRubros().filter(function (c) { return spentBy(c) > 0; }), max = Math.max.apply(null, cats.map(spentBy).concat([1]));
+  cats.forEach(function (c) { h += "<div style='margin-top:10px'><b>" + esc(c) + "</b> · " + money(spentBy(c)) + " · " + unitsBy(c) + " u.<div class='bar' style='width:" + Math.max(3, Math.round(100 * spentBy(c) / max)) + "%'></div></div>"; });
+  h += "</div>";
+  if (S.purchases.length) {
+    h += "<div class='card'>";
+    S.purchases.slice().sort(function (a, b) { return b.t - a.t; }).forEach(function (p) { var s = storeById(p.storeId); h += "<div class='row'><div class='l'><b>" + esc(p.cat) + " · " + money(p.amount) + " · " + p.qty + " u.</b><span class='muted'>" + esc(s ? s.nombre : p.storeId) + (p.note ? " · " + esc(p.note) : "") + "</span></div><button class='small' data-act='delbuy' data-id='" + esc(p.id) + "'>Borrar</button></div>"; });
+    h += "</div><button class='big quiet' data-act='copy'>Copiar resumen</button>";
+  } else h += "<div class='card'><p>Todavía no cargaste compras. Tocá Compré en un local.</p></div>";
+  if (ui.msg) h += "<div class='card ok'><p>" + esc(ui.msg) + "</p></div>";
+  return h;
+}
+function renderLocales() {
+  var h = "<div class='card'><h2>Todos los locales (" + stores().length + ")</h2>";
+  stores().forEach(function (s) {
+    var i = cache.route.indexOf(s);
+    h += "<div class='row' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + " · " + esc((s.vende || []).join(", ")) + (i < 0 && stOf(s.id) === "pending" ? " · no hace falta" : "") + "</span></div></div>";
+  });
+  h += "</div><button class='big danger' data-act='reset'>Borrar todo lo que cargué</button>";
+  return h;
+}
+function render() {
+  $("totalTop").textContent = money(totalSpent()) + " · " + totalUnits() + " u.";
+  var scroll = $("panel").scrollTop;
+  $("tab-ahora").innerHTML = ui.tab === "ahora" ? renderAhora() : "";
+  $("tab-lista").innerHTML = ui.tab === "lista" ? renderLista() : "";
+  $("tab-gastos").innerHTML = ui.tab === "gastos" ? renderGastos() : "";
+  $("tab-locales").innerHTML = ui.tab === "locales" ? renderLocales() : "";
+  $("panel").scrollTop = scroll;
+  var ms = $("manualSel"); if (ms) ms.addEventListener("change", function () { if (ms.value) setManual(ms.value); });
+}
+function showTab() {
+  ["ahora", "lista", "gastos", "locales"].forEach(function (t) { $("tab-" + t).hidden = t !== ui.tab; });
+  Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === ui.tab); });
+  render();
+}
+var lastDraw = 0;
+function refresh(fromGps) {
+  var changed = recompute(false);
+  if (fromGps) { checkArrival(); updateMeMarker(); }
+  if (changed || !fromGps) drawMap(false); else drawMap(false);
+  render();
+  void lastDraw;
+}
+
+// ---------- eventos ----------
+document.addEventListener("click", function (e) {
+  var el = e.target; while (el && el !== document && !(el.getAttribute && el.getAttribute("data-act") || el.getAttribute && el.getAttribute("data-tab"))) el = el.parentNode;
+  if (!el || el === document) return;
+  var tab = el.getAttribute("data-tab");
+  if (tab) { ui.tab = tab; ui.msg = tab === "gastos" ? ui.msg : ""; showTab(); return; }
+  var act = el.getAttribute("data-act"), id = el.getAttribute("data-id");
+  if (el.tagName === "INPUT" && act !== "cat") return;
+  switch (act) {
+    case "gpsOn": startGps(); break;
+    case "gpsOff": stopGps(); break;
+    case "buy": openBuy(); break;
+    case "buySave": saveBuy(); break;
+    case "buyCancel": $("sheet").hidden = true; break;
+    case "nf": doNotFound(); break;
+    case "pend": backPending(id); break;
+    case "route": ui.focusId = null; refresh(); break;
+    case "car": ui.backToCar = !ui.backToCar; recompute(true); drawMap(false); render(); break;
+    case "focus": ui.focusId = id; ui.tab = "ahora"; ui.msg = ""; var s = storeById(id); showTab(); drawMap(false); if (s) flyTo(s); window.scrollTo(0, 0); $("panel").scrollTop = 0; break;
+    case "addcat": addCat(); break;
+    case "delcat": delCat(el.getAttribute("data-c")); break;
+    case "cat": toggleCat(el.getAttribute("data-c"), el.checked); break;
+    case "delbuy": delPurchase(id); break;
+    case "copy": copySummary(); break;
+    case "reset": if (confirm("¿Borrar todas las compras y estados de este celu?")) { S = emptyState(); save(); ui.focusId = null; ui.msg = ""; refresh(); } break;
+  }
+});
+$("centerBtn").addEventListener("click", function () { ui.follow = true; $("centerBtn").hidden = true; updateMeMarker(); });
+
+// ---------- arranque ----------
+function boot() {
+  Promise.all([
+    fetch("stores.json", { cache: "no-cache" }).then(function (r) { return r.json(); }),
+    fetch("walk.json", { cache: "no-cache" }).then(function (r) { return r.json(); }).catch(function () { return { ways: [] }; })
+  ]).then(function (res) {
+    DATA = res[0]; WALK = res[1]; buildGraph();
+    initMap(); recompute(true); drawMap(true); showTab();
+    window.__app = { ui: ui, S: function () { return S; }, cache: cache };
+  }).catch(function (err) {
+    $("tab-ahora").innerHTML = "<div class='card err'><p>No pude cargar la lista de locales. Revisá la conexión y recargá.</p></div>";
+  });
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});
+}
+boot();
+})();

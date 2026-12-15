@@ -1,0 +1,62 @@
+# Compras en Flores
+
+App web simple (PWA) para recorrer locales de proveedores en Flores (Buenos Aires) con mapa, GPS y ruta caminando.
+Es temporal: se usa cuando Juanma viaja a comprar. No tiene servidor, ni contraseñas, ni claves.
+
+**App:** https://ilcapitanosantafe-juanma.github.io/compras-flores/
+
+## Cómo usarla en el celu (Android / Chrome)
+
+1. Abrí el link de arriba en **Chrome**.
+2. Tocá **Iniciar GPS** y, cuando pregunte, **Permitir** la ubicación.
+3. Menú de Chrome (los tres puntitos) → **Agregar a pantalla de inicio** → queda como una app.
+4. En cada local tocá **Compré** (rubro, monto, cantidad) o **No encontré**. La ruta se recalcula sola.
+
+Qué hace: mapa OpenStreetMap, punto azul con tu ubicación, próxima parada con metros, minutos y flecha, ruta por las calles,
+aviso (vibra) al llegar a ~30 m, compras por rubro, lista de rubros a conseguir, "Volver al auto" y resumen de gastos.
+Todo lo que marcás queda guardado en el celular (localStorage), no se sube a ningún lado.
+
+## Cómo agregar locales (20–50)
+
+Todos los datos están en un solo archivo: **`stores.json`**. Cada local es un objeto en `locales`:
+
+```json
+{
+  "id": "mi-local",
+  "nombre": "Mi Local",
+  "direccion": "Av. Avellaneda 3500, local 12, Flores",
+  "lat": -34.6290,
+  "lng": -58.4750,
+  "vende": ["Remeras", "Jeans"],
+  "nota": "Preguntar por Maria",
+  "web": "",
+  "horario": "Lun a Sab 9 a 17",
+  "origen": "Proveedores"
+}
+```
+
+- `id`: único, sin espacios ni acentos.
+- `vende`: nombres que estén en `rubros` (Bermudas, Remeras, Chombas, Jeans, Buzos, Camperas, Otros). Se pueden agregar rubros nuevos en `rubros`.
+- `lat` / `lng`: coordenadas. Se pueden sacar con el ayudante:
+
+```
+node tools/agregar.mjs "Mi Local" "Av. Avellaneda 3500, Flores" Remeras,Jeans
+```
+
+  (busca la dirección en Nominatim/OpenStreetMap, 1 pedido por segundo, y agrega el local a `stores.json`. Revisá que las coordenadas caigan en el lugar correcto.)
+- Para cambiar el punto de partida (el estacionamiento) editá `salida`.
+
+Después: `git add -A && git commit -m "Agrego locales" && git push`. En 1–2 minutos GitHub Pages publica los cambios
+(si el celu muestra la versión vieja, cerrá y abrí la app o subí el número de `VERSION` en `sw.js`).
+
+## Calles para la ruta
+
+La ruta camina por las calles usando `walk.json` (calles de OpenStreetMap de la zona de Flores, aprox. -34.643..-34.617 / -58.496..-58.458).
+Si un local queda fuera de esa zona, la app lo marca con una línea recta en vez de seguir las calles. Para ampliar la zona hay que regenerar `walk.json`
+con Overpass (consulta de `highway` caminable) y simplificar las líneas; pedírselo a Timón.
+
+## Datos y licencias
+
+- Mapa y calles: © colaboradores de OpenStreetMap (ODbL). Los mosaicos vienen de tile.openstreetmap.org (uso liviano; el service worker los guarda en caché).
+- Mapa interactivo: Leaflet 1.9.4 (BSD-2), incluido en `vendor/`.
+- Hecho público: el repositorio es público y solo tiene direcciones comerciales públicas. **No guardar claves ni datos de pago acá.**
