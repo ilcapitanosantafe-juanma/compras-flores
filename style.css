@@ -120,3 +120,5 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 .prioChip.dragging{transform:scale(1.08);box-shadow:0 10px 22px rgba(0,0,0,.28);background:#fff;opacity:1}
 .prioGhost{display:inline-block;border:2px dashed #1f4fa3;border-radius:999px;background:#e8eef8;box-sizing:border-box}
 .row .lnk{display:inline-block;margin-top:4px;margin-right:8px}
+
+.gpsNote{position:absolute;left:10px;right:10px;top:10px;z-index:800;background:#fff;color:#1a1a1a;border-radius:12px;padding:10px 12px;font-size:15px;box-shadow:0 2px 8px rgba(0,0,0,.2)}

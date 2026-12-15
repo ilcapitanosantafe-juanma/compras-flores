@@ -228,9 +228,14 @@ function planByPriority(start, elig) {
   return route;
 }
 function orderedStores() {
+  var start = cache.start || currentStart();
   var route = cache.route || [];
   var rest = stores().filter(function (s) { return route.indexOf(s) < 0; });
-  rest.sort(function (a, b) { return storeRank(a) - storeRank(b); });
+  rest.sort(function (a, b) {
+    var d = storeRank(a) - storeRank(b);
+    if (d) return d;
+    return euclid(start, a) - euclid(start, b);
+  });
   return route.concat(rest);
 }
 function prioHtml() {
@@ -302,7 +307,18 @@ function drawMap(fit) {
     map.fitBounds(pp, { padding: [24, 24] });
   }
 }
+function paintGpsNote() {
+  var note = $("gpsNote");
+  if (!note) return;
+  var txt = "";
+  if (ui.gpsErr) txt = ui.gpsErr;
+  else if (ui.gpsOn && !ui.gps) txt = "Buscando tu ubicación… Si el celular pregunta, tocá Permitir.";
+  else if (ui.gps && !nearZone(ui.gps)) txt = "Tu ubicación está lejos de Flores. El punto se mueve en el mapa cuando estés en la zona.";
+  note.hidden = !txt;
+  note.textContent = txt;
+}
 function updateMeMarker() {
+  paintGpsNote();
   if (!ui.gps) {
     if (meMarker) { map.removeLayer(meMarker); meMarker = null; }
     if (meAcc) { map.removeLayer(meAcc); meAcc = null; }
@@ -314,7 +330,7 @@ function updateMeMarker() {
   var r = Math.min(ui.gps.acc || 0, 200);
   if (!meAcc) meAcc = L.circle(ll, { radius: r, color: "#1a73e8", weight: 1, fillOpacity: 0.12, interactive: false }).addTo(map);
   else { meAcc.setLatLng(ll); meAcc.setRadius(r); }
-  if (ui.follow && ui.gpsOn && (SIM.on || nearZone(ui.gps))) { var z = Math.max(map.getZoom(), 18); map.setView(ll, z, { animate: true }); }
+  if (ui.follow && ui.gpsOn && (SIM.on || nearZone(ui.gps))) { map.setView(ll, map.getZoom(), { animate: true }); }
 }
 function flyTo(s) { map.setView([s.lat, s.lng], Math.max(map.getZoom(), 17), { animate: true }); }
 
@@ -350,7 +366,7 @@ function onPos(pos) {
   refresh(true);
 }
 function onPosErr(err) {
-  if (err.code === 1) ui.gpsErr = "Falta el permiso de ubicación. Tocá el candado de la barra de Chrome (o Ajustes del sitio) y permití la ubicación; después tocá Iniciar GPS. Mientras tanto elegí abajo en qué local estás.";
+  if (err.code === 1) ui.gpsErr = "Falta el permiso de ubicación. Permití la ubicación para este sitio y recargá la página.";
   else if (err.code === 3) ui.gpsErr = "La ubicación tarda en llegar. Salí a un lugar abierto y esperá unos segundos.";
   else ui.gpsErr = "No se pudo leer la ubicación. Probá de nuevo o elegí abajo en qué local estás.";
   render();
@@ -1449,6 +1465,7 @@ function showLocal(id) {
     var chip = chipFrom(e.target);
     if (!chip || !chip.closest("#prioRow")) return;
     drag = { chip: chip, id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, lifted: false, ph: null, timer: null };
+    ui.prioDrag = true;
     chip.setPointerCapture && chip.setPointerCapture(e.pointerId);
     drag.timer = setTimeout(lift, 180);
   });
@@ -1480,14 +1497,18 @@ function showLocal(id) {
     chip.style.pointerEvents = "";
     chip.style.transform = "";
     drag = null;
-    if (!lifted) return;
+    ui.prioDrag = false;
+    if (!lifted) { render(); return; }
     var row = $("prioRow"); if (!row) return;
     var order = chipsOf(row).map(function (b) { return b.getAttribute("data-cat"); });
     savePriority(order);
-    refresh();
+    recompute(true);
+    drawMap(false);
+    render();
   }
   document.addEventListener("pointerup", finish);
   document.addEventListener("pointercancel", finish);
+  document.addEventListener("touchend", function () { if (drag) finish(null); }, { passive: true });
 })();
 
 window.addEventListener("popstate", function () {
@@ -1508,6 +1529,7 @@ function renderLocales() {
   return h;
 }
 function render(forceGastos) {
+  paintGpsNote();
   updateTop();
   var scroll = $("panel").scrollTop;
   // A pedido, conservamos renderAhora y sus controles sin mostrarlos.
@@ -1518,7 +1540,7 @@ function render(forceGastos) {
     gastos.innerHTML = ui.tab === "gastos" ? renderGastos() : "";
   }
   if (looseSel && $("looseStore")) $("looseStore").value = looseSel;
-  $("tab-locales").innerHTML = ui.tab === "locales" ? renderLocales() : "";
+  if (!ui.prioDrag) $("tab-locales").innerHTML = ui.tab === "locales" ? renderLocales() : "";
   // Mientras escribe en el buscador no se redibuja (no cerrar el teclado); se actualiza al salir del campo.
   var act = document.activeElement, typing = ui.tab === "buscar" && act && /^b(Nota|Codigo)$/.test(act.id || "");
   if (ui.tab === "buscar") bReadInputs();
@@ -1679,6 +1701,7 @@ function boot() {
   ]).then(function (res) {
     DATA = res[0]; WALK = res[1]; mergeExtra(); dropHidden(); buildGraph();
     initMap(); recompute(true); drawMap(true); showTab();
+    startGps();
     remLoad().then(function () { render(); });
     window.__app = { R: R, ui: ui, S: function () { return S; }, cache: cache, B: B };
     paintBadge(); if (bPending().length) bPoll();
