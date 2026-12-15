@@ -981,11 +981,13 @@ function catsForResult(r) {
   return cats;
 }
 function linkKind(url) {
+  if (/avellanedaauntoque\.com/i.test(url)) return "avellaneda";
   if (/instagram\.com/i.test(url)) return "instagram";
   if (/wa\.me|whatsapp/i.test(url)) return "whatsapp";
   return "web";
 }
 function linkLabel(kind) {
+  if (kind === "avellaneda") return "Ver Avellaneda a un Toque";
   return kind === "instagram" ? "Ver Instagram" : kind === "whatsapp" ? "Ver catálogo de WhatsApp" : "Ver página";
 }
 function resultLinks(r) {
@@ -995,7 +997,7 @@ function resultLinks(r) {
     seen[url] = true;
     out.push({ url: url, kind: linkKind(url) });
   }
-  add(r.instagram); add(r.whatsapp); add(r.catalogo); add(r.web); add(r.link);
+  add(r.instagram); add(r.whatsapp); add(r.catalogo); add(r.avellaneda); add(r.web); add(r.link);
   [r.vende, r.parecido, r.nota].forEach(function (txt) {
     String(txt || "").replace(/https?:\/\/[^\s"'<>]+/gi, function (u) { add(u.replace(/[),.;]+$/, "")); return u; });
   });
