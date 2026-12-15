@@ -1084,13 +1084,81 @@ function renderLocal(id, msg) {
   if (!id) return h + "</div>";
   h += remBtns("local", id) + "</div><div class='card'><h2>Montos</h2>" +
     "<label class='f'>Total del remito ($)" + amountInput("id='receipt'", a.receipt) + "</label>" +
-    "<p class='muted' id='receiptCheck'>" + receiptCheck(a) + "</p>";
-  gastoCats().forEach(function (c) {
-    h += "<label class='f'>" + esc(c) + amountInput("data-cat='" + esc(c) + "'", a.cats[c]) + "</label>";
-  });
-  return h + "<label class='f' for='otherCat'>Otra categoría</label><input type='text' id='otherCat' placeholder='Nombre'>" +
-    "<div class='pair'>" + amountInput("id='otherAmount' aria-label='Monto de otra categoría ($)'") +
-    "<button class='small' data-act='gAdd'>Agregar</button></div><p id='gError' role='alert'></p></div>";
+    "<p class='muted' id='receiptCheck'>" + receiptCheck(a) + "</p>" +
+    "<div id='itemList'>" + itemsHtml(id) + "</div>" +
+    "<button class='big quiet' data-act='itemAdd'>＋ Agregar ítem</button>" +
+    "<p id='gError' role='alert'></p></div>";
+  return h;
+}
+function localItems(id) {
+  if (!ui.items) ui.items = {};
+  if (!ui.items[id]) {
+    ui.items[id] = S.purchases.filter(function (p) { return p.storeId === id; }).map(function (p) {
+      return { key: p.id, pid: p.id, cat: p.cat || "", amount: p.amount || 0 };
+    });
+    if (!ui.items[id].length) ui.items[id].push({ key: newId(), pid: null, cat: "", amount: 0 });
+  }
+  return ui.items[id];
+}
+function itemsHtml(id) {
+  var cats = gastoCats();
+  return localItems(id).map(function (it, i) {
+    var opts = "<option value=''>Elegí la categoría</option>" + cats.map(function (c) {
+      return "<option value='" + esc(c) + "'" + (gastoKey(c) === gastoKey(it.cat) ? " selected" : "") + ">" + esc(c) + "</option>";
+    }).join("");
+    if (it.cat && !cats.some(function (c) { return gastoKey(c) === gastoKey(it.cat); })) {
+      opts += "<option value='" + esc(it.cat) + "' selected>" + esc(it.cat) + "</option>";
+    }
+    return "<div class='gItem'><label class='f'>Ítem " + (i + 1) + "<select data-item-cat='" + esc(it.key) + "'>" + opts + "</select></label>" +
+      "<label class='f'>Monto ($)" + amountInput("data-item='" + esc(it.key) + "'", it.amount) + "</label>" +
+      "<button class='small' data-act='itemDel' data-key='" + esc(it.key) + "'>Quitar</button></div>";
+  }).join("");
+}
+function findItem(key) {
+  var list = localItems(ui.local);
+  for (var i = 0; i < list.length; i++) if (list[i].key === key) return list[i];
+  return null;
+}
+function syncItem(it) {
+  var id = ui.local, t = Date.now();
+  ui.edited[id] = t;
+  rememberLocal(id);
+  if (it.cat && it.amount > 0) {
+    var p = it.pid ? S.purchases.filter(function (x) { return x.id === it.pid; })[0] : null;
+    if (p) { p.cat = it.cat; p.amount = it.amount; p.t = t; }
+    else {
+      p = { id: it.key, storeId: id, cat: it.cat, amount: it.amount, qty: 0, note: "", t: t };
+      S.purchases.push(p);
+      it.pid = p.id;
+    }
+  } else if (it.pid) {
+    S.purchases = S.purchases.filter(function (x) { return x.id !== it.pid; });
+    it.pid = null;
+  }
+  save();
+}
+function refreshLocalTotals() {
+  var a = localAmounts(ui.local);
+  if ($("localTotal")) $("localTotal").textContent = money(a.total);
+  if ($("localCats")) $("localCats").innerHTML = localCatsHtml(a);
+  if ($("receiptCheck")) $("receiptCheck").textContent = receiptCheck(a);
+  updateTop();
+}
+function editItemAmount(el) {
+  var raw = el.value.split(",")[0], digits = raw.replace(/\D/g, "");
+  if (/^\s*-/.test(raw) || !isFinite(Number(digits))) digits = "";
+  var right = raw.slice(el.selectionStart).replace(/\D/g, "").length;
+  var n = Number(digits), formatted = digits ? money(n).slice(1) : "";
+  if (formatted !== el.value) {
+    var pos = formatted.length;
+    while (right && pos) { pos--; if (formatted[pos] !== ".") right--; }
+    el.value = formatted; el.setSelectionRange(pos, pos);
+  }
+  var it = findItem(el.getAttribute("data-item"));
+  if (!it) return;
+  it.amount = n;
+  syncItem(it);
+  refreshLocalTotals();
 }
 function setAmount(id, cat, amount) {
   var rec = rememberLocal(id), first, t = Date.now();
@@ -1162,7 +1230,6 @@ function render(forceGastos) {
   var scroll = $("panel").scrollTop;
   // A pedido, conservamos renderAhora y sus controles sin mostrarlos.
   $("tab-ahora").innerHTML = "";
-  $("tab-lista").innerHTML = ui.tab === "lista" ? renderLista() : "";
   var looseSel = $("looseStore") ? $("looseStore").value : "";
   var gastos = $("tab-gastos"), active = document.activeElement;
   if (forceGastos || ui.tab !== "gastos" || ui.local === null || !active || active.tagName !== "INPUT" || !gastos.contains(active)) {
@@ -1183,7 +1250,7 @@ function showTab() {
   applyMapLayout();
   if (enteringMap && map) map.invalidateSize({pan:true, animate:false});
   if (ui.tab === "buscar") { B.badge = false; paintBadge(); }
-  ["ahora", "lista", "gastos", "locales", "buscar"].forEach(function (t) { $("tab-" + t).hidden = t !== ui.tab; });
+  ["ahora", "gastos", "locales", "buscar"].forEach(function (t) { $("tab-" + t).hidden = t !== ui.tab; });
   Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === ui.tab); });
   render(true);
 }
@@ -1227,7 +1294,14 @@ document.addEventListener("click", function (e) {
     case "delbuy": delPurchase(id); break;
     case "local": showLocal(id); break;
     case "gBack": showLocal(null); break;
-    case "gAdd": addExpenseCat(); break;
+    case "itemAdd": localItems(ui.local).push({ key: newId(), pid: null, cat: "", amount: 0 }); render(true); break;
+    case "itemDel": {
+      var key = el.getAttribute("data-key"), list = localItems(ui.local), gone = null;
+      ui.items[ui.local] = list.filter(function (it) { if (it.key === key) { gone = it; return false; } return true; });
+      if (gone && gone.pid) S.purchases = S.purchases.filter(function (p) { return p.id !== gone.pid; });
+      if (!ui.items[ui.local].length) ui.items[ui.local].push({ key: newId(), pid: null, cat: "", amount: 0 });
+      save(); render(true); break;
+    }
     case "copy": copySummary(); break;
     case "remCam": pickFile(targetFromEl(el), true); break;
     case "remGal": pickFile(targetFromEl(el), false); break;
@@ -1252,15 +1326,25 @@ document.addEventListener("click", function (e) {
     case "bAdd": bReadInputs(); addResultToRoute(id, Number(el.getAttribute("data-i"))); break;
     case "bDelJob": B.jobs = B.jobs.filter(function (j) { return j.id !== id; }); bSave(); render(); break;
     case "xDel": e.stopPropagation(); removeExtra(id); break;
-    case "reset": if (confirm("¿Borrar todas las compras, fotos y estados de este celu?")) { closeMark(); S = emptyState(); save(); ui.local = null; ui.edited = {}; ui.focusId = null; ui.msg = ""; remClear().then(remLoad, remLoad).then(function () { refresh(); }); } break;
+    case "reset": if (confirm("¿Borrar todas las compras, fotos y estados de este celu?")) { closeMark(); S = emptyState(); save(); ui.local = null; ui.items = {}; ui.edited = {}; ui.focusId = null; ui.msg = ""; remClear().then(remLoad, remLoad).then(function () { refresh(); }); } break;
   }
 });
 document.addEventListener("input", function (e) {
   var el = e.target;
-  if (ui.local && (el.id === "receipt" || el.id === "otherAmount" || el.hasAttribute("data-cat"))) editAmount(el);
+  if (ui.local && el.id === "receipt") editAmount(el);
+  if (ui.local && el.hasAttribute && el.hasAttribute("data-item")) editItemAmount(el);
 });
 document.addEventListener("input", function (e) { var t = e.target; if (t && t.id === "bNota") B.nota = t.value; else if (t && t.id === "bCodigo") B.codigoTmp = t.value; });
 document.addEventListener("focusout", function (e) { var t = e.target; if (t && /^b(Nota|Codigo)$/.test(t.id || "")) setTimeout(function () { var a = document.activeElement; if (!(a && /^b(Nota|Codigo)$/.test(a.id || ""))) render(); }, 700); });
+document.addEventListener("change", function (e) {
+  var el = e.target;
+  if (!ui.local || !el || !el.hasAttribute || !el.hasAttribute("data-item-cat")) return;
+  var it = findItem(el.getAttribute("data-item-cat"));
+  if (!it) return;
+  it.cat = el.value;
+  syncItem(it);
+  refreshLocalTotals();
+});
 $("fileCam").addEventListener("change", function () { onFiles(this); });
 $("fileGal").addEventListener("change", function () { onFiles(this); });
 $("centerBtn").addEventListener("click", function () { ui.follow = true; $("centerBtn").hidden = true; updateMeMarker(); });
