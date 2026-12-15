@@ -182,12 +182,18 @@ function nextStop() { return cache.route[0] || null; }
 function focusStore() { return (ui.focusId && storeById(ui.focusId)) || nextStop(); }
 
 // ---------- mapa ----------
-var MAP_MIN_KEY = "compras-flores-mapa-min";
-function setMapMin(min, guardar) {
-  document.body.classList.toggle("mapMin", min);
-  if (guardar) {
-    try { localStorage.setItem(MAP_MIN_KEY, min ? "1" : "0"); } catch (err) {}
-  }
+var MAP_MIN_KEY = "compras-flores-mapa-min", mapMinPref = false;
+function applyMapLayout() {
+  var c = document.body.classList, solo = ui.tab === "ahora", min = mapMinPref && !solo;
+  var changed = c.contains("soloMapa") !== solo || c.contains("mapMin") !== min;
+  c.toggle("soloMapa", solo);
+  c.toggle("mapMin", min);
+  return changed;
+}
+function setMapMin(min) {
+  mapMinPref = min;
+  applyMapLayout();
+  try { localStorage.setItem(MAP_MIN_KEY, min ? "1" : "0"); } catch (err) {}
   if (!min && map) requestAnimationFrame(function () { map.invalidateSize({pan:false}); });
 }
 function initMap() {
@@ -927,7 +933,8 @@ function renderLocales() {
 function render() {
   $("totalTop").textContent = money(totalSpent()) + " · " + totalUnits() + " u.";
   var scroll = $("panel").scrollTop;
-  $("tab-ahora").innerHTML = ui.tab === "ahora" ? renderAhora() : "";
+  // A pedido, conservamos renderAhora y sus controles sin mostrarlos.
+  $("tab-ahora").innerHTML = "";
   $("tab-lista").innerHTML = ui.tab === "lista" ? renderLista() : "";
   var looseSel = $("looseStore") ? $("looseStore").value : "";
   $("tab-gastos").innerHTML = ui.tab === "gastos" ? renderGastos() : "";
@@ -941,6 +948,7 @@ function render() {
   var ms = $("manualSel"); if (ms) ms.addEventListener("change", function () { if (ms.value) setManual(ms.value); });
 }
 function showTab() {
+  if (applyMapLayout() && map) map.invalidateSize({pan:true, animate:false});
   if (ui.tab === "buscar") { B.badge = false; paintBadge(); }
   ["ahora", "lista", "gastos", "locales", "buscar"].forEach(function (t) { $("tab-" + t).hidden = t !== ui.tab; });
   Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === ui.tab); });
@@ -1009,15 +1017,14 @@ document.addEventListener("input", function (e) { var t = e.target; if (t && t.i
 document.addEventListener("focusout", function (e) { var t = e.target; if (t && /^b(Nota|Codigo)$/.test(t.id || "")) setTimeout(function () { var a = document.activeElement; if (!(a && /^b(Nota|Codigo)$/.test(a.id || ""))) render(); }, 700); });
 $("fileCam").addEventListener("change", function () { onFiles(this); });
 $("fileGal").addEventListener("change", function () { onFiles(this); });
-$("mapMinBtn").addEventListener("click", function () { setMapMin(true, true); $("mapBar").focus(); });
-$("mapBar").addEventListener("click", function () { setMapMin(false, true); $("mapMinBtn").focus(); });
+$("mapMinBtn").addEventListener("click", function () { setMapMin(true); $("mapBar").focus(); });
+$("mapBar").addEventListener("click", function () { setMapMin(false); $("mapMinBtn").focus(); });
 $("centerBtn").addEventListener("click", function () { ui.follow = true; $("centerBtn").hidden = true; updateMeMarker(); });
 
 // ---------- arranque ----------
 function boot() {
-  var min = false;
-  try { min = localStorage.getItem(MAP_MIN_KEY) === "1"; } catch (err) {}
-  setMapMin(min, false);
+  try { mapMinPref = localStorage.getItem(MAP_MIN_KEY) === "1"; } catch (err) {}
+  applyMapLayout();
   Promise.all([
     fetch("stores.json", { cache: "no-cache" }).then(function (r) { return r.json(); }),
     fetch("walk.json", { cache: "no-cache" }).then(function (r) { return r.json(); }).catch(function () { return { ways: [] }; })
@@ -1028,6 +1035,7 @@ function boot() {
     window.__app = { R: R, ui: ui, S: function () { return S; }, cache: cache, B: B };
     paintBadge(); if (bPending().length) bPoll();
   }).catch(function (err) {
+    document.body.classList.remove("soloMapa");
     $("tab-ahora").innerHTML = "<div class='card err'><p>No pude cargar la lista de locales. Revisá la conexión y recargá.</p></div>";
   });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});

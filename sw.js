@@ -1,5 +1,5 @@
 // Service worker: la app abre sin conexión y se actualiza sola cuando hay internet.
-const VERSION = "v6";
+const VERSION = "v7";
 const APP = "compras-flores-app-" + VERSION;
 const TILES = "compras-flores-tiles-" + VERSION;
 const MAX_TILES = 600;
