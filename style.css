@@ -133,3 +133,16 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 .small.visit.on{background:#1f4fa3;color:#fff;border-color:#1f4fa3}
 .small.visit.volver{background:#fff4d6;border-color:#d6a400;color:#6a4b00}
 #sheet .box .big{width:100%;margin-top:8px}
+
+.big.retiro{width:100%;margin-top:12px;font-weight:700;color:#fff;border:0}
+.big.retiro.no{background:#c62828}
+.big.retiro.si{background:#2e7d32}
+
+.gBlock{border-bottom:1px solid #eee;padding-bottom:8px}
+.gBlock .gLocal{border-bottom:0}
+.gActs{margin:0 0 4px}
+.gActs .waBtn,.gActs .retiro{flex:1;display:flex;align-items:center;justify-content:center;min-height:46px;margin:0;border-radius:12px;font-size:16px;font-weight:700;text-decoration:none;border:0;color:#fff}
+.gActs .waBtn{background:#25d366;color:#fff}
+.retiro.no{background:#c62828;color:#fff}
+.retiro.si{background:#2e7d32;color:#fff}
+.gActs .retiro{border:0}

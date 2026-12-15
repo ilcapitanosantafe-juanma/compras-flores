@@ -1173,6 +1173,7 @@ function openStoreDetail(id) {
     ((s.vende || []).length ? "<p>Vende: " + esc((s.vende || []).join(", ")) + "</p>" : "") +
     (s.nota ? "<p class='muted'>" + esc(s.nota) + "</p>" : "") +
     (links.length ? linksHtml(links) : "<p class='muted'>Este local no tiene links guardados.</p>") +
+    phoneBoxHtml(id) +
     "<button class='big quiet' data-act='storeMap' data-id='" + esc(id) + "'>Ver en el mapa</button>" +
     "<button class='big quiet' data-act='visitNo'>Cerrar</button></div>";
   sheet.hidden = false;
@@ -1271,11 +1272,11 @@ function renderGastos() {
   var ids = expenseIds(true);
   h += "<div class='card'><h2>Locales</h2>" + (ids.length ? "" : "<p class='muted'>Acá van a quedar los locales donde cargues fotos.</p>");
   ids.forEach(function (id) {
-    h += "<button class='row gLocal' data-act='local' data-id='" + esc(id) + "'><b>" + esc(localName(id)) + "</b><span>›</span></button>";
+    h += "<div class='gBlock'><button class='row gLocal' data-act='local' data-id='" + esc(id) + "'><b>" + esc(localName(id)) + "</b><span>›</span></button>" +
+      "<div class='pair gActs'>" + waBtnHtml(id) + retiroBtnHtml(id, "lista") + "</div></div>";
   });
   h += "</div>";
   if (total) h += "<button class='big' data-act='copy'>Copiar resumen</button>";
-  if (R.list.length) h += "<button class='big quiet' data-act='remExport'>Descargar fotos (" + R.list.length + ")</button>";
   return h;
 }
 function receiptCheck(a) {
@@ -1292,6 +1293,165 @@ function localCatsHtml(a) {
   if (a.total > a.sum) h += "<div class='gCat muted'><span>Sin categoría</span><b>" + money(a.total - a.sum) + "</b></div>";
   return h || "<p class='muted'>Anotá abajo el total del remito y lo gastado por categoría.</p>";
 }
+var TELKEY = "compras-flores-tel-v1";
+var WA_MSG = "Hola, ¿mi pedido ya fue retirado?";
+function loadTels() { try { return JSON.parse(localStorage.getItem(TELKEY) || "{}") || {}; } catch (e) { return {}; } }
+function saveTels(o) { try { localStorage.setItem(TELKEY, JSON.stringify(o)); } catch (e) {} }
+function digitsPhone(v) { return String(v || "").replace(/\D/g, ""); }
+function waNumber(v) {
+  var d = digitsPhone(v);
+  if (!d) return "";
+  if (d.indexOf("00") === 0) d = d.slice(2);
+  if (d.indexOf("549") === 0 && d.length >= 12) return d;
+  if (d.indexOf("54") === 0 && d.length >= 11) return "549" + d.slice(2).replace(/^9/, "");
+  if (d.indexOf("0") === 0) d = d.replace(/^0+/, "");
+  if (d.indexOf("15") === 0 && d.length === 12) d = d.slice(2);
+  if (d.length === 10) return "549" + d;
+  if (d.length === 11 && d.charAt(0) === "9") return "54" + d;
+  if (d.length >= 10 && d.length <= 15) return d;
+  return "";
+}
+function phoneFromUrl(url) {
+  url = String(url || "");
+  if (/wa\.me\/c\//i.test(url)) return "";
+  var m = url.match(/(?:wa\.me\/|phone=)(\+?\d{8,15})/i);
+  return m ? waNumber(m[1]) : "";
+}
+function phoneFromHtml(html) {
+  html = String(html || "");
+  var m = html.match(/medioDeContactoList\\?":\s*(\[.*?\])/);
+  if (!m) m = html.match(/medioDeContactoList":(\[.*?\])/);
+  var list = [];
+  if (m) {
+    try { list = JSON.parse(m[1].replace(/\\"/g, '"')); } catch (e) { list = []; }
+  }
+  var wa = [], phone = [];
+  list.forEach(function (c) {
+    if (!c || !c.valor) return;
+    var n = waNumber(String(c.prefijo || "") + String(c.valor));
+    if (!n) n = waNumber(c.valor);
+    if (!n) return;
+    if (c.tipo === 1) wa.push({ n: n, d: String(c.descripcion || "") });
+    else if (c.tipo === 2) phone.push(n);
+  });
+  var hombre = wa.filter(function (x) { return /hombre/i.test(x.d); })[0];
+  if (hombre) return hombre.n;
+  if (wa.length) return wa[0].n;
+  if (phone.length) return phone[0];
+  var link = phoneFromUrl((html.match(/https?:\/\/(?:wa\.me|api\.whatsapp\.com)\/[^"'\\\s<]+/i) || [])[0]);
+  return link || "";
+}
+function storeSources(s) {
+  var urls = [], seen = {};
+  function add(u) {
+    if (!/^https?:\/\//i.test(u || "") || seen[u]) return;
+    seen[u] = true;
+    urls.push(u);
+  }
+  if (!s) return urls;
+  add(s.avellaneda); add(s.web); add(s.link);
+  storeLinks(s).forEach(function (l) { add(l.url); });
+  urls.sort(function (a, b) {
+    var aa = /avellanedaauntoque\.com/i.test(a) ? 0 : 1;
+    var bb = /avellanedaauntoque\.com/i.test(b) ? 0 : 1;
+    return aa - bb;
+  });
+  return urls;
+}
+function knownPhone(id) {
+  var saved = loadTels()[id];
+  if (saved && saved.manual && saved.n) return saved.n;
+  var s = storeById(id);
+  if (s && s.telefono) { var own = waNumber(s.telefono); if (own) return own; }
+  if (saved && saved.n) return saved.n;
+  if (s) {
+    var links = storeLinks(s);
+    for (var i = 0; i < links.length; i++) {
+      var n = phoneFromUrl(links[i].url);
+      if (n) return n;
+    }
+    var fromFields = phoneFromUrl(s.whatsapp) || phoneFromUrl(s.catalogo);
+    if (fromFields) return fromFields;
+  }
+  return "";
+}
+function rememberPhone(id, n, manual) {
+  var all = loadTels();
+  all[id] = { n: n || "", manual: !!manual, tried: true };
+  saveTels(all);
+}
+function lookupPhone(id) {
+  if (knownPhone(id)) return Promise.resolve(knownPhone(id));
+  var saved = loadTels()[id];
+  if (saved && saved.tried && !saved.n) return Promise.resolve("");
+  var s = storeById(id);
+  var urls = storeSources(s).filter(function (u) { return !/instagram\.com|wa\.me\/c\//i.test(u); });
+  var sawPage = false;
+  function next(i) {
+    if (i >= urls.length) { if (sawPage) rememberPhone(id, "", false); return Promise.resolve(""); }
+    var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 8000);
+    return fetch(urls[i], { mode: "cors", signal: ctrl ? ctrl.signal : undefined }).then(function (r) { clearTimeout(timer); return r.ok ? r.text() : ""; }, function (err) { clearTimeout(timer); throw err; }).then(function (html) {
+      if (html) sawPage = true;
+      var n = phoneFromHtml(html);
+      if (n) { rememberPhone(id, n, false); return n; }
+      return next(i + 1);
+    }, function () { return next(i + 1); });
+  }
+  return next(0);
+}
+function waHref(id) {
+  var n = knownPhone(id);
+  if (!n) return "";
+  return "https://wa.me/" + n + "?text=" + encodeURIComponent(WA_MSG);
+}
+function waBtnHtml(id) {
+  var href = waHref(id);
+  if (href) return "<a class='waBtn' href='" + esc(href) + "' target='_blank' rel='noopener'>WhatsApp</a>";
+  return "<button type='button' class='waBtn' data-act='waOpen' data-id='" + esc(id) + "'>WhatsApp</button>";
+}
+function retiroBtnHtml(id, where) {
+  var rec = S.gastosLocal[id];
+  var ok = !!(rec && rec.retirado);
+  return "<button type='button' class='retiro " + (ok ? "si" : "no") + (where === "dentro" ? " big" : "") + "' data-act='retiro' data-id='" + esc(id) + "'>" + (ok ? "Retirado" : "No retirado") + "</button>";
+}
+function phoneBoxHtml(id) {
+  var n = knownPhone(id);
+  var shown = n ? n.replace(/^549/, "") : "";
+  return "<label class='f'>Teléfono / WhatsApp<input id='telLocal' data-id='" + esc(id) + "' type='tel' inputmode='tel' placeholder='11 1234 5678' value='" + esc(shown) + "'></label>" +
+    "<button type='button' class='big quiet' data-act='telSave' data-id='" + esc(id) + "'>Guardar número</button>" +
+    "<p class='muted' id='telMsg'>" + (n ? "Con este número se abre el WhatsApp." : "Si la página del proveedor no trae el número, cargalo acá.") + "</p>";
+}
+function openRetiroConfirm(id) {
+  var rec = S.gastosLocal[id];
+  var ok = !!(rec && rec.retirado);
+  var next = ok ? "No retirado" : "Retirado";
+  var sheet = $("sheet");
+  sheet.innerHTML = "<div class='box' role='dialog' aria-modal='true' aria-label='Confirmar retiro'><h2 style='margin:0 0 8px'>" + esc(localName(id)) + "</h2>" +
+    "<p>¿Cambiar a " + next + "?</p>" +
+    "<button class='big' data-act='retiroOk' data-id='" + esc(id) + "'>Confirmar</button>" +
+    "<button class='big quiet' data-act='visitNo'>Cancelar</button></div>";
+  sheet.hidden = false;
+}
+function openPhoneAsk(id) {
+  var sheet = $("sheet");
+  sheet.innerHTML = "<div class='box' role='dialog' aria-modal='true' aria-label='Cargar teléfono'><h2 style='margin:0 0 8px'>" + esc(localName(id)) + "</h2>" +
+    "<p>No encontré el WhatsApp de este proveedor.</p>" + phoneBoxHtml(id) +
+    "<button class='big quiet' data-act='visitNo'>Cerrar</button></div>";
+  sheet.hidden = false;
+}
+var phoneRefreshBusy = false;
+function refreshPhones() {
+  if (phoneRefreshBusy) return;
+  var ids = expenseIds(true);
+  var pending = ids.filter(function (id) { return !knownPhone(id) && !(loadTels()[id] && loadTels()[id].tried); });
+  if (!pending.length) return;
+  phoneRefreshBusy = true;
+  Promise.all(pending.map(lookupPhone)).then(function (found) {
+    phoneRefreshBusy = false;
+    if (found.some(Boolean) && ui.tab === "gastos" && ui.local === null) render(true);
+  }, function () { phoneRefreshBusy = false; });
+}
 function renderLocal(id, msg) {
   var a = localAmounts(id);
   var h = "<button class='small' data-act='gBack'>‹ Volver a Gastos</button><div class='card'><h2>" + esc(localName(id)) + "</h2>" +
@@ -1303,6 +1463,8 @@ function renderLocal(id, msg) {
     "<p class='muted' id='receiptCheck'>" + receiptCheck(a) + "</p>" +
     "<div id='itemList'>" + itemsHtml(id) + "</div>" +
     "<button class='big quiet' data-act='itemAdd'>＋ Agregar ítem</button>" +
+    retiroBtnHtml(id, "dentro") +
+    phoneBoxHtml(id) +
     "<p id='gError' role='alert'></p></div>";
   return h;
 }
@@ -1583,6 +1745,7 @@ function render(forceGastos) {
   if (!typing) $("tab-buscar").innerHTML = ui.tab === "buscar" ? renderBuscar() : "";
   $("panel").scrollTop = scroll;
   var ms = $("manualSel"); if (ms) ms.addEventListener("change", function () { if (ms.value) setManual(ms.value); });
+  if (ui.tab === "gastos" && ui.local === null) refreshPhones();
 }
 function showTab() {
   closeMark();
@@ -1768,6 +1931,34 @@ document.addEventListener("click", function (e) {
       break;
     }
     case "visitNo": $("sheet").hidden = true; break;
+    case "retiro": openRetiroConfirm(id || ui.local); break;
+    case "retiroOk": {
+      var rid = id || ui.local;
+      var rec = rememberLocal(rid);
+      rec.retirado = !rec.retirado;
+      save();
+      $("sheet").hidden = true;
+      render(true);
+      break;
+    }
+    case "telSave": {
+      var box = $("telLocal");
+      var n = waNumber(box ? box.value : "");
+      if (!n) { if ($("telMsg")) $("telMsg").textContent = "Poné un número válido."; break; }
+      rememberPhone(id, n, true);
+      $("sheet").hidden = true;
+      render(true);
+      break;
+    }
+    case "waOpen": {
+      lookupPhone(id).then(function (n) {
+        if (n) {
+          window.open("https://wa.me/" + n + "?text=" + encodeURIComponent(WA_MSG), "_blank");
+          render(true);
+        } else openPhoneAsk(id);
+      });
+      break;
+    }
     case "storeMap": $("sheet").hidden = true; ui.focusId = id; ui.tab = "ahora"; ui.msg = ""; var sm = storeById(id); showTab(); drawMap(false); if (sm) flyTo(sm); window.scrollTo(0, 0); $("panel").scrollTop = 0; break;
     case "restoreStores": restoreStores(); break;
     case "reset": if (confirm("¿Borrar todas las compras, fotos y estados de este celu?")) { closeMark(); S = emptyState(); save(); ui.local = null; ui.items = {}; ui.edited = {}; ui.focusId = null; ui.msg = ""; remClear().then(remLoad, remLoad).then(function () { refresh(); }); } break;
