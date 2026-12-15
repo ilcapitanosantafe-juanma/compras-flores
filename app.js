@@ -1159,6 +1159,24 @@ function visitaLabel(id) {
   if (s === "volver") return "Tengo que volver";
   return "No lo visité";
 }
+
+function storeLinks(s) {
+  if (s.links && s.links.length) return s.links;
+  return resultLinks({ web: s.web, link: s.link, instagram: s.instagram, whatsapp: s.whatsapp, catalogo: s.catalogo, avellaneda: s.avellaneda, nota: s.nota, vende: Array.isArray(s.vende) ? s.vende.join(" ") : s.vende });
+}
+function openStoreDetail(id) {
+  var s = storeById(id); if (!s) return;
+  var links = storeLinks(s);
+  var sheet = $("sheet");
+  sheet.innerHTML = "<div class='box' role='dialog' aria-modal='true' aria-label='" + esc(s.nombre) + "'><h2 style='margin:0 0 8px'>" + esc(s.nombre) + "</h2>" +
+    (s.direccion ? "<p>" + esc(s.direccion) + "</p>" : "") +
+    ((s.vende || []).length ? "<p>Vende: " + esc((s.vende || []).join(", ")) + "</p>" : "") +
+    (s.nota ? "<p class='muted'>" + esc(s.nota) + "</p>" : "") +
+    (links.length ? linksHtml(links) : "<p class='muted'>Este local no tiene links guardados.</p>") +
+    "<button class='big quiet' data-act='storeMap' data-id='" + esc(id) + "'>Ver en el mapa</button>" +
+    "<button class='big quiet' data-act='visitNo'>Cerrar</button></div>";
+  sheet.hidden = false;
+}
 function openVisita(id) {
   var s = storeById(id); if (!s) return;
   var sheet = $("sheet");
@@ -1664,7 +1682,7 @@ document.addEventListener("click", function (e) {
     case "pend": backPending(id); break;
     case "route": ui.focusId = null; refresh(); break;
     case "car": ui.backToCar = !ui.backToCar; recompute(true); drawMap(false); render(); break;
-    case "focus": if (ui.swipeBlock) break; if (e.target.closest && e.target.closest(".swipe.open")) { var opened = e.target.closest(".swipe"); opened.classList.remove("open"); var frontOpen = opened.querySelector(".swipeFront"); if (frontOpen) frontOpen.style.transform = ""; break; } ui.focusId = id; ui.tab = "ahora"; ui.msg = ""; var s = storeById(id); showTab(); drawMap(false); if (s) flyTo(s); window.scrollTo(0, 0); $("panel").scrollTop = 0; break;
+    case "focus": if (ui.swipeBlock) break; if (e.target.closest && e.target.closest(".swipe.open")) { var opened = e.target.closest(".swipe"); opened.classList.remove("open"); var frontOpen = opened.querySelector(".swipeFront"); if (frontOpen) frontOpen.style.transform = ""; break; } openStoreDetail(id); break;
     case "addcat": addCat(); break;
     case "delcat": delCat(el.getAttribute("data-c")); break;
     case "cat": toggleCat(el.getAttribute("data-c"), el.checked); break;
@@ -1750,6 +1768,7 @@ document.addEventListener("click", function (e) {
       break;
     }
     case "visitNo": $("sheet").hidden = true; break;
+    case "storeMap": $("sheet").hidden = true; ui.focusId = id; ui.tab = "ahora"; ui.msg = ""; var sm = storeById(id); showTab(); drawMap(false); if (sm) flyTo(sm); window.scrollTo(0, 0); $("panel").scrollTop = 0; break;
     case "restoreStores": restoreStores(); break;
     case "reset": if (confirm("¿Borrar todas las compras, fotos y estados de este celu?")) { closeMark(); S = emptyState(); save(); ui.local = null; ui.items = {}; ui.edited = {}; ui.focusId = null; ui.msg = ""; remClear().then(remLoad, remLoad).then(function () { refresh(); }); } break;
   }
