@@ -60,3 +60,8 @@ con Overpass (consulta de `highway` caminable) y simplificar las líneas; pedír
 - Mapa y calles: © colaboradores de OpenStreetMap (ODbL). Los mosaicos vienen de tile.openstreetmap.org (uso liviano; el service worker los guarda en caché).
 - Mapa interactivo: Leaflet 1.9.4 (BSD-2), incluido en `vendor/`.
 - Hecho público: el repositorio es público y solo tiene direcciones comerciales públicas. **No guardar claves ni datos de pago acá.**
+
+## Remitos (fotos)
+
+En **Gastos** (y en la hoja **Compré**) se puede sacar una foto del remito o subirla de la galería. La foto se achica en el celu (máximo 1600 px, JPEG) y queda guardada **solo en ese celular** (IndexedDB); no se sube a ningún servidor.
+**Descargar remitos** las junta en un ZIP (o abre el menú de compartir de Android si el celu lo permite) para mandarlas después al negocio. Si se borran los datos del navegador o se usa otro celu, los remitos no aparecen.

@@ -309,6 +309,176 @@ function checkArrival() {
   }
 }
 
+
+// ---------- remitos (fotos): se guardan en IndexedDB, solo en este celu ----------
+var R = { list: [], urls: {}, buy: [], target: null, view: null, busy: false };
+function idbOpen() {
+  return new Promise(function (res, rej) {
+    if (!window.indexedDB) { rej(new Error("sin indexedDB")); return; }
+    var rq = indexedDB.open("compras-flores-remitos", 1);
+    rq.onupgradeneeded = function () { var db = rq.result; if (!db.objectStoreNames.contains("remitos")) db.createObjectStore("remitos", { keyPath: "id" }); };
+    rq.onsuccess = function () { res(rq.result); };
+    rq.onerror = function () { rej(rq.error); };
+  });
+}
+function idbDo(mode, fn) {
+  return idbOpen().then(function (db) {
+    return new Promise(function (res, rej) {
+      var tx = db.transaction("remitos", mode), st = tx.objectStore("remitos"), out = fn(st);
+      tx.oncomplete = function () { res(out && out.result); db.close(); };
+      tx.onerror = function () { rej(tx.error); };
+    });
+  });
+}
+function remLoad() { return idbDo("readonly", function (st) { return st.getAll(); }).then(function (all) { R.list = (all || []).sort(function (a, b) { return a.t - b.t; }); }, function () { R.list = []; }); }
+function remPut(rec) { return idbDo("readwrite", function (st) { st.put(rec); }); }
+function remDelete(id) { return idbDo("readwrite", function (st) { st.delete(id); }).then(function () { if (R.urls[id]) { URL.revokeObjectURL(R.urls[id]); delete R.urls[id]; } }); }
+function remClear() { return idbDo("readwrite", function (st) { st.clear(); }); }
+function remUrl(r) { if (!R.urls[r.id]) R.urls[r.id] = URL.createObjectURL(r.blob); return R.urls[r.id]; }
+function remFor(purchaseId) { return R.list.filter(function (r) { return r.purchaseId === purchaseId; }); }
+function remLoose() { return R.list.filter(function (r) { return !r.purchaseId || !S.purchases.some(function (p) { return p.id === r.purchaseId; }); }); }
+
+function loadImg(file) {
+  if (window.createImageBitmap) return createImageBitmap(file, { imageOrientation: "from-image" }).catch(function () { return createImageBitmap(file); }).catch(function () { return loadImgEl(file); });
+  return loadImgEl(file);
+}
+function loadImgEl(file) {
+  return new Promise(function (res, rej) { var u = URL.createObjectURL(file), im = new Image(); im.onload = function () { res(im); }; im.onerror = function () { URL.revokeObjectURL(u); rej(new Error("imagen")); }; im.src = u; });
+}
+function toBlob(c, q) { return new Promise(function (res) { c.toBlob(function (b) { res(b); }, "image/jpeg", q); }); }
+// Achica la foto a 1600 px de lado mayor y la pasa a JPEG (~0.75).
+function compress(file) {
+  return loadImg(file).then(function (img) {
+    var w = img.width, h = img.height, k = Math.min(1, 1600 / Math.max(w, h));
+    var c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    var g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    var tw = 220, tk = Math.min(1, tw / c.width), tc = document.createElement("canvas");
+    tc.width = Math.max(1, Math.round(c.width * tk)); tc.height = Math.max(1, Math.round(c.height * tk)); tc.getContext("2d").drawImage(c, 0, 0, tc.width, tc.height);
+    if (img.close) img.close();
+    return Promise.all([toBlob(c, 0.75), toBlob(tc, 0.7)]).then(function (b) { return { blob: b[0], thumb: b[1], w: c.width, h: c.height }; });
+  });
+}
+function pickFile(target, camera) {
+  if (target.kind === "loose" && !target.storeId) { ui.msg = "Elegí primero de qué local es el remito."; render(); return; }
+  R.target = target;
+  var inp = $(camera ? "fileCam" : "fileGal");
+  inp.value = ""; inp.click();
+}
+function onFiles(inp) {
+  var files = Array.prototype.slice.call(inp.files || []), target = R.target;
+  inp.value = "";
+  if (!files.length || !target) return;
+  if (target.kind === "loose" && !target.storeId) { ui.msg = "Elegí primero de qué local es el remito."; render(); return; }
+  R.busy = true;
+  var chain = Promise.resolve(), added = 0, failed = 0;
+  files.forEach(function (f) {
+    chain = chain.then(function () { return compress(f); }).then(function (c) {
+      if (!c.blob) throw new Error("sin blob");
+      added++;
+      if (target.kind === "buy") { R.buy.push(c); return; }
+      return remPut({ id: "r" + newId(), purchaseId: target.kind === "purchase" ? target.purchaseId : null, storeId: target.storeId || null, blob: c.blob, thumb: c.thumb, w: c.w, h: c.h, t: Date.now() });
+    }).catch(function () { failed++; });
+  });
+  chain.then(function () { return remLoad(); }).then(function () {
+    R.busy = false;
+    if (target.kind === "buy") { renderBuyRems(); return; }
+    ui.msg = failed ? "No pude leer " + (failed === 1 ? "una foto" : failed + " fotos") + ". Probá de nuevo." : (added ? "Remito guardado en este celu." : "");
+    render();
+  });
+}
+function remThumbHtml(r, url) {
+  return "<button class='thumb' data-act='remView' data-id='" + esc(r.id || r.tmp) + "'><img src='" + url + "' alt='Remito'></button>";
+}
+function remThumbsFor(purchaseId) {
+  var l = remFor(purchaseId);
+  if (!l.length) return "";
+  return "<div class='thumbs'>" + l.map(function (r) { return remThumbHtml(r, remUrl({ id: r.id, blob: r.thumb || r.blob })); }).join("") + "</div>";
+}
+function remBtns(kind, id) {
+  var a = " data-kind='" + kind + "'" + (id ? " data-id='" + esc(id) + "'" : "");
+  return "<div class='pair'><button class='small' data-act='remCam'" + a + ">Sacar foto</button><button class='small' data-act='remGal'" + a + ">Subir de la galería</button></div>";
+}
+function targetFromEl(el) {
+  var kind = el.getAttribute("data-kind"), id = el.getAttribute("data-id");
+  if (kind === "buy") return { kind: "buy" };
+  if (kind === "purchase") { var p = S.purchases.filter(function (x) { return x.id === id; })[0]; return { kind: "purchase", purchaseId: id, storeId: p ? p.storeId : null }; }
+  var sel = $("looseStore"); return { kind: "loose", storeId: sel ? sel.value : "" };
+}
+function renderBuyRems() {
+  var box = $("bRems"); if (!box) return;
+  box.innerHTML = R.buy.length ? "<div class='thumbs'>" + R.buy.map(function (c, i) { c.tmpUrl = c.tmpUrl || URL.createObjectURL(c.thumb || c.blob); return "<span class='thumbwrap'><span class='thumb'><img src='" + c.tmpUrl + "' alt='Remito'></span><button class='small' data-act='buyRemDel' data-i='" + i + "'>Quitar</button></span>"; }).join("") + "</div>" : "<p class='muted'>Sin remito todavía.</p>";
+}
+function openViewer(id) {
+  var r = R.list.filter(function (x) { return x.id === id; })[0]; if (!r) return;
+  R.view = id;
+  var v = $("viewer");
+  var s = storeById(r.storeId);
+  v.innerHTML = "<div class='vtop'><span>" + esc(s ? s.nombre : "Remito") + "</span><button class='small' data-act='remClose'>Cerrar</button></div>" +
+    "<div class='vimg'><img src='" + remUrl(r) + "' alt='Remito'></div>" +
+    "<div class='vbot'><button class='big danger' data-act='remDel' data-id='" + esc(r.id) + "'>Borrar este remito</button></div>";
+  v.hidden = false;
+}
+function closeViewer() { $("viewer").hidden = true; R.view = null; }
+
+// ZIP sin compresión (las fotos ya son JPEG), hecho en el celu.
+var CRC_T = null;
+function crc32(u8) {
+  if (!CRC_T) { CRC_T = new Uint32Array(256); for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; CRC_T[n] = c >>> 0; } }
+  var crc = 0xffffffff; for (var i = 0; i < u8.length; i++) crc = CRC_T[(crc ^ u8[i]) & 0xff] ^ (crc >>> 8); return (crc ^ 0xffffffff) >>> 0;
+}
+function makeZip(files) {
+  var enc = new TextEncoder(), parts = [], central = [], off = 0;
+  var d = new Date(), dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  files.forEach(function (f) {
+    var name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
+    var lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+    lh.setUint16(10, dosTime, true); lh.setUint16(12, dosDate, true); lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true);
+    lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    parts.push(new Uint8Array(lh.buffer), name, f.data);
+    var ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true);
+    ch.setUint16(12, dosTime, true); ch.setUint16(14, dosDate, true); ch.setUint32(16, crc, true); ch.setUint32(20, size, true); ch.setUint32(24, size, true);
+    ch.setUint16(28, name.length, true); ch.setUint32(42, off, true);
+    central.push(new Uint8Array(ch.buffer), name);
+    off += 30 + name.length + size;
+  });
+  var cdSize = central.reduce(function (a, p) { return a + p.length; }, 0);
+  var end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
+  return new Blob(parts.concat(central, [new Uint8Array(end.buffer)]), { type: "application/zip" });
+}
+function blobBytes(b) { return b.arrayBuffer ? b.arrayBuffer().then(function (a) { return new Uint8Array(a); }) : new Promise(function (res) { var fr = new FileReader(); fr.onload = function () { res(new Uint8Array(fr.result)); }; fr.readAsArrayBuffer(b); }); }
+function safeName(s) { return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "local"; }
+function remFileName(r, i) {
+  var s = storeById(r.storeId), p = r.purchaseId ? S.purchases.filter(function (x) { return x.id === r.purchaseId; })[0] : null;
+  var d = new Date(r.t), pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  return "remito-" + pad(i + 1) + "-" + safeName(s ? s.nombre : "sin-local") + (p ? "-" + safeName(p.cat) : "") + "-" + pad(d.getDate()) + pad(d.getMonth() + 1) + "-" + pad(d.getHours()) + pad(d.getMinutes()) + ".jpg";
+}
+function downloadBlob(blob, name) {
+  var u = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = u; a.download = name; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(u); }, 30000);
+}
+function exportRemitos() {
+  if (!R.list.length) { ui.msg = "Todavía no hay remitos guardados."; render(); return; }
+  var files = [];
+  Promise.all(R.list.map(function (r) { return blobBytes(r.blob); })).then(function (arrs) {
+    arrs.forEach(function (a, i) { files.push({ name: remFileName(R.list[i], i), data: a, blob: R.list[i].blob }); });
+    var shareFiles = files.map(function (f) { return new File([f.blob], f.name, { type: "image/jpeg" }); });
+    if (navigator.share && navigator.canShare && navigator.canShare({ files: shareFiles })) {
+      return navigator.share({ files: shareFiles, title: "Remitos de Flores" }).then(function () { ui.msg = "Remitos compartidos."; }, function (e) { if (e && e.name === "AbortError") return; zipDownload(files); });
+    }
+    zipDownload(files);
+  }).catch(function () { ui.msg = "No pude preparar los remitos."; render(); });
+}
+function zipDownload(files) {
+  var d = new Date(), pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  downloadBlob(makeZip(files), "remitos-flores-" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + ".zip");
+  ui.msg = "Descargué " + files.length + (files.length === 1 ? " remito" : " remitos") + " en un archivo ZIP (carpeta Descargas).";
+  render();
+}
+
 // ---------- acciones ----------
 function setStatus(id, s) { S.status[id] = { s: s, t: Date.now() }; save(); ui.focusId = null; ui.arrived = null; ui.notified = null; }
 function doNotFound() { var f = focusStore(); if (!f) return; setStatus(f.id, "notfound"); ui.msg = "Anotado: no encontraste en " + f.nombre + ". Ruta recalculada."; refresh(); }
@@ -323,20 +493,28 @@ function openBuy() {
     "<label class='f'>Cantidad de prendas</label><input id='bQty' type='number' inputmode='numeric' value='1'>" +
     "<label class='f'>Nota (opcional)</label><input id='bNote' type='text'>" +
     "<label class='chk'><input id='bDone' type='checkbox' checked> Ya conseguí todo de este rubro</label>" +
+    "<label class='f'>Remito (opcional)</label>" + remBtns("buy") + "<div id='bRems'></div>" +
     "<div id='bErr' class='muted' style='color:#a32020'></div>" +
     "<button class='big good' data-act='buySave'>Guardar compra</button><button class='big quiet' data-act='buyCancel'>Cancelar</button></div>";
   sheet.hidden = false;
+  R.buy.forEach(function (c) { if (c.tmpUrl) URL.revokeObjectURL(c.tmpUrl); }); R.buy = [];
+  renderBuyRems();
 }
 function saveBuy() {
   var f = focusStore(); if (!f) return;
   var cat = $("bCat").value, amt = Number(String($("bAmt").value).replace(",", ".")), qty = Number(String($("bQty").value).replace(",", "."));
   if (!cat || !isFinite(amt) || amt <= 0) { $("bErr").textContent = "Poné cuánto gastaste."; return; }
-  var t = Date.now();
-  S.purchases.push({ id: newId(), storeId: f.id, cat: cat, amount: amt, qty: isFinite(qty) && qty > 0 ? qty : 1, note: $("bNote").value, t: t });
+  var t = Date.now(), pid = newId();
+  S.purchases.push({ id: pid, storeId: f.id, cat: cat, amount: amt, qty: isFinite(qty) && qty > 0 ? qty : 1, note: $("bNote").value, t: t });
   S.status[f.id] = { s: "bought", t: t };
   var done = $("bDone").checked;
   if (done) S.catState[cat] = { done: true, t: t };
   save(); $("sheet").hidden = true;
+  var pend = R.buy; R.buy = [];
+  if (pend.length) {
+    Promise.all(pend.map(function (c) { if (c.tmpUrl) URL.revokeObjectURL(c.tmpUrl); return remPut({ id: "r" + newId(), purchaseId: pid, storeId: f.id, blob: c.blob, thumb: c.thumb, w: c.w, h: c.h, t: Date.now() }); }))
+      .then(remLoad, remLoad).then(function () { render(); });
+  }
   ui.focusId = null; ui.arrived = null; ui.notified = null;
   ui.msg = "Guardado: " + money(amt) + " en " + cat + " (" + f.nombre + ")." + (done ? " " + cat + " conseguido, ruta recalculada." : "");
   refresh();
@@ -345,7 +523,12 @@ function backPending(id) { S.status[id] = { s: "pending", t: Date.now() }; save(
 function toggleCat(c, done) { S.catState[c] = { done: done, t: Date.now() }; save(); refresh(); }
 function addCat() { var el = $("newCat"); var c = (el.value || "").trim(); if (!c || allRubros().indexOf(c) >= 0) return; S.catsAdded.push(c); S.catsRemoved = S.catsRemoved.filter(function (x) { return x !== c; }); save(); el.value = ""; refresh(); }
 function delCat(c) { S.catsAdded = S.catsAdded.filter(function (x) { return x !== c; }); if (S.catsRemoved.indexOf(c) < 0) S.catsRemoved.push(c); save(); refresh(); }
-function delPurchase(id) { S.purchases = S.purchases.filter(function (p) { return p.id !== id; }); save(); refresh(); }
+function delPurchase(id) {
+  var rs = remFor(id);
+  if (rs.length && !confirm("Esta compra tiene " + rs.length + (rs.length === 1 ? " remito" : " remitos") + ". ¿Borrar la compra y sus remitos?")) return;
+  S.purchases = S.purchases.filter(function (p) { return p.id !== id; }); save();
+  Promise.all(rs.map(function (r) { return remDelete(r.id); })).then(remLoad, remLoad).then(function () { refresh(); });
+}
 function setManual(id) { var s = storeById(id); if (!s) return; S.manualPos = { lat: s.lat, lng: s.lng, t: Date.now(), id: s.id }; save(); refresh(); }
 function summaryText() {
   var lines = ["Compras en Flores - " + new Date().toLocaleDateString("es-AR"), "Total: " + money(totalSpent()) + " (" + totalUnits() + " prendas)"];
@@ -437,12 +620,31 @@ function renderGastos() {
   var cats = allRubros().filter(function (c) { return spentBy(c) > 0; }), max = Math.max.apply(null, cats.map(spentBy).concat([1]));
   cats.forEach(function (c) { h += "<div style='margin-top:10px'><b>" + esc(c) + "</b> · " + money(spentBy(c)) + " · " + unitsBy(c) + " u.<div class='bar' style='width:" + Math.max(3, Math.round(100 * spentBy(c) / max)) + "%'></div></div>"; });
   h += "</div>";
+  if (ui.msg) h += "<div class='card ok'><p>" + esc(ui.msg) + "</p></div>";
   if (S.purchases.length) {
-    h += "<div class='card'>";
-    S.purchases.slice().sort(function (a, b) { return b.t - a.t; }).forEach(function (p) { var s = storeById(p.storeId); h += "<div class='row'><div class='l'><b>" + esc(p.cat) + " · " + money(p.amount) + " · " + p.qty + " u.</b><span class='muted'>" + esc(s ? s.nombre : p.storeId) + (p.note ? " · " + esc(p.note) : "") + "</span></div><button class='small' data-act='delbuy' data-id='" + esc(p.id) + "'>Borrar</button></div>"; });
+    h += "<div class='card'><h2>Compras y remitos</h2>";
+    S.purchases.slice().sort(function (a, b) { return b.t - a.t; }).forEach(function (p) {
+      var s = storeById(p.storeId);
+      h += "<div class='compra'><div class='row'><div class='l'><b>" + esc(p.cat) + " · " + money(p.amount) + " · " + p.qty + " u.</b><span class='muted'>" + esc(s ? s.nombre : p.storeId) + (p.note ? " · " + esc(p.note) : "") + "</span></div><button class='small' data-act='delbuy' data-id='" + esc(p.id) + "'>Borrar</button></div>" +
+        remThumbsFor(p.id) + remBtns("purchase", p.id) + "</div>";
+    });
     h += "</div><button class='big quiet' data-act='copy'>Copiar resumen</button>";
   } else h += "<div class='card'><p>Todavía no cargaste compras. Tocá Compré en un local.</p></div>";
-  if (ui.msg) h += "<div class='card ok'><p>" + esc(ui.msg) + "</p></div>";
+  var loose = remLoose();
+  h += "<div class='card'><h2>Remitos</h2><p class='muted'>Sacá una foto del remito o subila de la galería. Queda guardada solo en este celu.</p>" +
+    "<label class='f'>Remito suelto de qué local</label><select id='looseStore'><option value=''>Elegí el local</option>" + stores().map(function (s) { return "<option value='" + esc(s.id) + "'>" + esc(s.nombre) + "</option>"; }).join("") + "</select>" +
+    "<div class='pair'><button class='big quiet' data-act='remCam' data-kind='loose'>Sacar foto</button><button class='big quiet' data-act='remGal' data-kind='loose'>Subir de la galería</button></div>";
+  if (loose.length) {
+    h += "<p style='margin-top:10px'><b>Remitos sueltos</b></p>";
+    var byStore = {};
+    loose.forEach(function (r) { var k = r.storeId || ""; (byStore[k] = byStore[k] || []).push(r); });
+    Object.keys(byStore).forEach(function (k) {
+      var s = storeById(k);
+      h += "<div class='muted' style='margin-top:6px'>" + esc(s ? s.nombre : "Sin local") + "</div><div class='thumbs'>" + byStore[k].map(function (r) { return remThumbHtml(r, remUrl({ id: r.id, blob: r.thumb || r.blob })); }).join("") + "</div>";
+    });
+  }
+  if (R.list.length) h += "<button class='big' data-act='remExport'>Descargar remitos (" + R.list.length + ")</button><p class='muted'>Los junta para mandarlos después al negocio. No se sube nada a internet.</p>";
+  h += "</div>";
   return h;
 }
 function renderLocales() {
@@ -459,7 +661,9 @@ function render() {
   var scroll = $("panel").scrollTop;
   $("tab-ahora").innerHTML = ui.tab === "ahora" ? renderAhora() : "";
   $("tab-lista").innerHTML = ui.tab === "lista" ? renderLista() : "";
+  var looseSel = $("looseStore") ? $("looseStore").value : "";
   $("tab-gastos").innerHTML = ui.tab === "gastos" ? renderGastos() : "";
+  if (looseSel && $("looseStore")) $("looseStore").value = looseSel;
   $("tab-locales").innerHTML = ui.tab === "locales" ? renderLocales() : "";
   $("panel").scrollTop = scroll;
   var ms = $("manualSel"); if (ms) ms.addEventListener("change", function () { if (ms.value) setManual(ms.value); });
@@ -502,9 +706,18 @@ document.addEventListener("click", function (e) {
     case "cat": toggleCat(el.getAttribute("data-c"), el.checked); break;
     case "delbuy": delPurchase(id); break;
     case "copy": copySummary(); break;
-    case "reset": if (confirm("¿Borrar todas las compras y estados de este celu?")) { S = emptyState(); save(); ui.focusId = null; ui.msg = ""; refresh(); } break;
+    case "remCam": pickFile(targetFromEl(el), true); break;
+    case "remGal": pickFile(targetFromEl(el), false); break;
+    case "buyRemDel": { var bi = Number(el.getAttribute("data-i")); var bc = R.buy.splice(bi, 1)[0]; if (bc && bc.tmpUrl) URL.revokeObjectURL(bc.tmpUrl); renderBuyRems(); break; }
+    case "remView": openViewer(id); break;
+    case "remClose": closeViewer(); break;
+    case "remDel": if (confirm("¿Borrar este remito?")) remDelete(id).then(remLoad).then(function () { closeViewer(); render(); }); break;
+    case "remExport": exportRemitos(); break;
+    case "reset": if (confirm("¿Borrar todas las compras, remitos y estados de este celu?")) { S = emptyState(); save(); ui.focusId = null; ui.msg = ""; remClear().then(remLoad, remLoad).then(function () { refresh(); }); } break;
   }
 });
+$("fileCam").addEventListener("change", function () { onFiles(this); });
+$("fileGal").addEventListener("change", function () { onFiles(this); });
 $("centerBtn").addEventListener("click", function () { ui.follow = true; $("centerBtn").hidden = true; updateMeMarker(); });
 
 // ---------- arranque ----------
@@ -515,7 +728,8 @@ function boot() {
   ]).then(function (res) {
     DATA = res[0]; WALK = res[1]; buildGraph();
     initMap(); recompute(true); drawMap(true); showTab();
-    window.__app = { ui: ui, S: function () { return S; }, cache: cache };
+    remLoad().then(function () { render(); });
+    window.__app = { R: R, ui: ui, S: function () { return S; }, cache: cache };
   }).catch(function (err) {
     $("tab-ahora").innerHTML = "<div class='card err'><p>No pude cargar la lista de locales. Revisá la conexión y recargá.</p></div>";
   });
