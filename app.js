@@ -812,6 +812,13 @@ function serverUrl() { try { return localStorage.getItem("compras-flores-buscado
 function loadExtra() { try { return JSON.parse(localStorage.getItem(XKEY) || "[]"); } catch (e) { return []; } }
 function saveExtra(l) { try { localStorage.setItem(XKEY, JSON.stringify(l)); } catch (e) {} }
 function mergeExtra() { loadExtra().forEach(function (s) { if (!storeById(s.id)) DATA.locales.push(s); }); }
+var HKEY = "compras-flores-ocultos-v1";
+function loadHidden() { try { return JSON.parse(localStorage.getItem(HKEY) || "[]"); } catch (e) { return []; } }
+function saveHidden(l) { try { localStorage.setItem(HKEY, JSON.stringify(l)); } catch (e) {} }
+function dropHidden() {
+  var hidden = loadHidden();
+  if (hidden.length) DATA.locales = DATA.locales.filter(function (s) { return hidden.indexOf(s.id) < 0; });
+}
 function blobToDataUrl(b) { return new Promise(function (res, rej) { var fr = new FileReader(); fr.onload = function () { res(fr.result); }; fr.onerror = function () { rej(fr.error); }; fr.readAsDataURL(b); }); }
 function photoName() { var d = new Date(), p = function (n) { return (n < 10 ? "0" : "") + n; }; return "prenda-flores-" + p(d.getDate()) + p(d.getMonth() + 1) + "-" + p(d.getHours()) + p(d.getMinutes()) + ".jpg"; }
 function bPhotoFile() { return B.photo ? new File([B.photo.blob], B.photo.name, { type: "image/jpeg" }) : null; }
@@ -908,6 +915,27 @@ function addResultToRoute(jobId, i) {
       if (!p || !isFinite(p.lat) || euclid(p, parking()) > 6000) { B.msg = "No encontré " + r.direccion + " cerca de Flores. Queda solo en la lista."; render(); return; }
       put(p.lat, p.lng);
     }, function () { B.msg = "No pude ubicar la dirección (sin conexión)."; render(); });
+}
+function deleteStore(id) {
+  var s = storeById(id);
+  if (!s) return;
+  if (!confirm("¿Estás seguro de eliminarlo?")) return;
+  if (expenseIds(true).indexOf(id) >= 0) { rememberLocal(id); save(); }
+  if (s.extra) {
+    saveExtra(loadExtra().filter(function (x) { return x.id !== id; }));
+    B.jobs.forEach(function (j) { (j.resultados || []).forEach(function (r) { if (r.agregado === id) r.agregado = null; }); }); bSave();
+  } else {
+    var hidden = loadHidden();
+    if (hidden.indexOf(id) < 0) hidden.push(id);
+    saveHidden(hidden);
+  }
+  DATA.locales = DATA.locales.filter(function (x) { return x.id !== id; });
+  if (ui.focusId === id) ui.focusId = null;
+  refresh(); drawMap(false);
+}
+function restoreStores() {
+  saveHidden([]);
+  location.reload();
 }
 function removeExtra(id) {
   if (!confirm("¿Sacar este local que sumaste del buscador?")) return;
@@ -1220,9 +1248,11 @@ function renderLocales() {
   var h = "<div class='card'><h2>Todos los locales (" + stores().length + ")</h2>";
   stores().forEach(function (s) {
     var i = cache.route.indexOf(s);
-    h += "<div class='row' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + " · " + esc((s.vende || []).join(", ")) + (i < 0 && stOf(s.id) === "pending" ? " · no hace falta" : "") + (s.extra ? " · sumado del buscador" : "") + "</span></div>" + (s.extra ? "<button class='small' data-act='xDel' data-id='" + esc(s.id) + "'>Quitar</button>" : "") + "</div>";
+    h += "<div class='row' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + " · " + esc((s.vende || []).join(", ")) + (i < 0 && stOf(s.id) === "pending" ? " · no hace falta" : "") + (s.extra ? " · sumado del buscador" : "") + "</span></div>" + "<button class='small' data-act='delStore' data-id='" + esc(s.id) + "'>Eliminar</button>" + "</div>";
   });
-  h += "</div><button class='big danger' data-act='reset'>Borrar todo lo que cargué</button>";
+  h += "</div>";
+  if (loadHidden().length) h += "<button class='big quiet' data-act='restoreStores'>Volver a mostrar los locales eliminados</button>";
+  h += "<button class='big danger' data-act='reset'>Borrar todo lo que cargué</button>";
   return h;
 }
 function render(forceGastos) {
@@ -1326,6 +1356,8 @@ document.addEventListener("click", function (e) {
     case "bAdd": bReadInputs(); addResultToRoute(id, Number(el.getAttribute("data-i"))); break;
     case "bDelJob": B.jobs = B.jobs.filter(function (j) { return j.id !== id; }); bSave(); render(); break;
     case "xDel": e.stopPropagation(); removeExtra(id); break;
+    case "delStore": e.stopPropagation(); deleteStore(id); break;
+    case "restoreStores": restoreStores(); break;
     case "reset": if (confirm("¿Borrar todas las compras, fotos y estados de este celu?")) { closeMark(); S = emptyState(); save(); ui.local = null; ui.items = {}; ui.edited = {}; ui.focusId = null; ui.msg = ""; remClear().then(remLoad, remLoad).then(function () { refresh(); }); } break;
   }
 });
@@ -1356,7 +1388,7 @@ function boot() {
     fetch("stores.json", { cache: "no-cache" }).then(function (r) { return r.json(); }),
     fetch("walk.json", { cache: "no-cache" }).then(function (r) { return r.json(); }).catch(function () { return { ways: [] }; })
   ]).then(function (res) {
-    DATA = res[0]; WALK = res[1]; mergeExtra(); buildGraph();
+    DATA = res[0]; WALK = res[1]; mergeExtra(); dropHidden(); buildGraph();
     initMap(); recompute(true); drawMap(true); showTab();
     remLoad().then(function () { render(); });
     window.__app = { R: R, ui: ui, S: function () { return S; }, cache: cache, B: B };
