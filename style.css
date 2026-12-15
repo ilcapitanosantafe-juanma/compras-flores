@@ -113,3 +113,9 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 .gItem{border-top:1px solid #e4e0d8;padding:8px 0 4px;margin-top:8px}
 .gItem select{width:100%;min-height:48px;font-size:17px;padding:8px;border:1px solid #c9c4ba;border-radius:10px;background:#fff}
 .gItem .small{margin-top:6px}
+
+.prioRow{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.prioChip{display:inline-flex;align-items:center;gap:6px;min-height:48px;padding:8px 12px;font-size:16px;font-weight:600;border-radius:999px;border:1px solid #1f4fa3;background:#fff;color:#1f4fa3;touch-action:none;user-select:none}
+.prioChip .num{background:#1f4fa3;color:#fff}
+.prioChip.dragging{opacity:.7;transform:scale(1.04)}
+.row .lnk{display:inline-block;margin-top:4px;margin-right:8px}

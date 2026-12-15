@@ -194,14 +194,61 @@ function currentStart() {
   return { lat: parking().lat, lng: parking().lng, src: "parking" };
 }
 
+var PKEY = "compras-flores-prioridad-v1";
+function loadPriority() { try { return JSON.parse(localStorage.getItem(PKEY) || "[]"); } catch (e) { return []; } }
+function savePriority(l) { try { localStorage.setItem(PKEY, JSON.stringify(l)); } catch (e) {} }
+function priorityCats() {
+  var all = allRubros().slice();
+  var saved = loadPriority().filter(function (c) { return all.indexOf(c) >= 0; });
+  all.forEach(function (c) { if (saved.indexOf(c) < 0) saved.push(c); });
+  return saved;
+}
+function catRank(c) {
+  var i = priorityCats().indexOf(c);
+  return i < 0 ? 999 : i;
+}
+function storeRank(s) {
+  var best = 999;
+  (s.vende || []).forEach(function (c) { var r = catRank(c); if (r < best) best = r; });
+  return best;
+}
+function planByPriority(start, elig) {
+  var groups = {};
+  elig.forEach(function (s) {
+    var r = storeRank(s);
+    (groups[r] || (groups[r] = [])).push(s);
+  });
+  var ranks = Object.keys(groups).map(Number).sort(function (a, b) { return a - b; });
+  var route = [], prev = start;
+  ranks.forEach(function (r) {
+    var part = planRoute(prev, groups[r]);
+    route = route.concat(part);
+    if (part.length) prev = part[part.length - 1];
+  });
+  return route;
+}
+function orderedStores() {
+  var route = cache.route || [];
+  var rest = stores().filter(function (s) { return route.indexOf(s) < 0; });
+  rest.sort(function (a, b) { return storeRank(a) - storeRank(b); });
+  return route.concat(rest);
+}
+function prioHtml() {
+  var cats = priorityCats();
+  var h = "<div class='card prio'><h2>Prioridad de lo que buscás</h2><p class='muted'>Arrastrá los cartelitos. El 1 va primero en la lista y en el mapa.</p><div class='prioRow' id='prioRow'>";
+  cats.forEach(function (c, i) {
+    h += "<button type='button' class='prioChip' data-cat='" + esc(c) + "'><span class='num'>" + (i + 1) + "</span>" + esc(c) + "</button>";
+  });
+  return h + "</div></div>";
+}
 function recompute(force) {
   var start = currentStart();
   var elig = stores().filter(function (s) { return stOf(s.id) === "pending" && lookingFor(s).length > 0; });
-  var key = [Math.round(toXY(start)[0] / 15), Math.round(toXY(start)[1] / 15), elig.map(function (s) { return s.id; }).join(","), ui.backToCar ? "car" : "", DATA.locales.length].join("|");
+  var key = [Math.round(toXY(start)[0] / 15), Math.round(toXY(start)[1] / 15), elig.map(function (s) { return s.id + ":" + storeRank(s); }).join(","), priorityCats().join(","), ui.backToCar ? "car" : "", DATA.locales.length].join("|");
   cache.start = start;
   if (!force && key === ui.lastRouteKey) return false;
   ui.lastRouteKey = key;
-  cache.route = planRoute(start, elig);
+  cache.route = planByPriority(start, elig);
   cache.navLegs = [];
   var prev = start;
   cache.route.forEach(function (s) { cache.navLegs.push(walkPath(prev, s)); prev = s; });
@@ -895,13 +942,78 @@ function bCats() {
 function bCatText(cats) {
   return cats.length === 1 ? cats[0] : cats.slice(0, -1).join(", ") + " y " + cats[cats.length - 1];
 }
+
+function normCat(t) {
+  return String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+function catsFromText(text) {
+  var t = normCat(text), found = [];
+  function hit(cat, re) { if (re.test(t) && found.indexOf(cat) < 0) found.push(cat); }
+  hit("Remeras", /remera|musculosa/);
+  hit("Bermudas", /bermuda/);
+  hit("Chombas", /chomba|\bpolo/);
+  hit("Jeans", /jean/);
+  hit("Buzos", /buzo|hoodie|canguro/);
+  hit("Camperas", /campera/);
+  hit("Camisas", /camisa/);
+  hit("Pantalones", /pantalon/);
+  allRubros().forEach(function (c) {
+    var n = normCat(c);
+    if (n && t.indexOf(n) >= 0 && found.indexOf(c) < 0) found.push(c);
+  });
+  return found;
+}
+function rememberCats(cats) {
+  cats.forEach(function (c) {
+    if (allRubros().indexOf(c) >= 0) return;
+    if (S.catsAdded.indexOf(c) < 0) S.catsAdded.push(c);
+    S.catsRemoved = S.catsRemoved.filter(function (x) { return x !== c; });
+  });
+  save();
+}
+function catsPreview(r) {
+  var detected = catsFromText([r.vende, r.parecido, r.nombre].filter(Boolean).join(" "));
+  return detected.length ? detected : bCats();
+}
+function catsForResult(r) {
+  var cats = catsPreview(r);
+  rememberCats(cats);
+  return cats;
+}
+function linkKind(url) {
+  if (/instagram\.com/i.test(url)) return "instagram";
+  if (/wa\.me|whatsapp/i.test(url)) return "whatsapp";
+  return "web";
+}
+function linkLabel(kind) {
+  return kind === "instagram" ? "Ver Instagram" : kind === "whatsapp" ? "Ver catálogo de WhatsApp" : "Ver página";
+}
+function resultLinks(r) {
+  var out = [], seen = {};
+  function add(url) {
+    if (!/^https?:\/\//i.test(url || "") || seen[url]) return;
+    seen[url] = true;
+    out.push({ url: url, kind: linkKind(url) });
+  }
+  add(r.instagram); add(r.whatsapp); add(r.catalogo); add(r.web); add(r.link);
+  [r.vende, r.parecido, r.nota].forEach(function (txt) {
+    String(txt || "").replace(/https?:\/\/[^\s"'<>]+/gi, function (u) { add(u.replace(/[),.;]+$/, "")); return u; });
+  });
+  return out;
+}
+function linksHtml(links) {
+  if (!links || !links.length) return "";
+  return links.map(function (l) {
+    return "<p><a class='lnk' href='" + esc(l.url) + "' target='_blank' rel='noopener'>" + esc(linkLabel(l.kind)) + "</a></p>";
+  }).join("");
+}
 function addResultToRoute(jobId, i) {
   var job = B.jobs.filter(function (j) { return j.id === jobId; })[0]; if (!job) return;
   var r = job.resultados[i]; if (!r) return;
-  var cats = bCats();
+  var cats = catsForResult(r);
   function put(lat, lng) {
     var id = "x-" + safeName(r.nombre).toLowerCase() + "-" + Date.now().toString(36);
-    var s = { id: id, nombre: r.nombre, direccion: r.direccion || "", lat: lat, lng: lng, vende: cats, nota: [r.vende, r.precio ? "Precio: " + r.precio : "", r.minimo ? "Mínimo: " + r.minimo : ""].filter(Boolean).join(" · "), web: r.link || "", extra: true };
+    var s = { id: id, nombre: r.nombre, direccion: r.direccion || "", lat: lat, lng: lng, vende: cats, nota: [r.vende, r.precio ? "Precio: " + r.precio : "", r.minimo ? "Mínimo: " + r.minimo : ""].filter(Boolean).join(" · "), web: r.link || "", links: resultLinks(r), extra: true };
     var l = loadExtra(); l.push(s); saveExtra(l); DATA.locales.push(s);
     r.agregado = id; bSave();
     B.msg = "Sumé " + r.nombre + " al recorrido (" + bCatText(cats) + ")."; refresh(); drawMap(false);
@@ -954,9 +1066,9 @@ function resultHtml(job, r, i) {
     (r.vende ? "<p>" + esc(r.vende) + "</p>" : "") + (r.parecido ? "<p class='muted'>Parecido: " + esc(r.parecido) + "</p>" : "") +
     (r.precio ? "<p><b>Precio:</b> " + esc(r.precio) + "</p>" : "") + (r.minimo ? "<p><b>Mínimo:</b> " + esc(r.minimo) + "</p>" : "") +
     (where ? "<p>" + esc(where) + "</p>" : "") +
-    (link ? "<p><a class='lnk' href='" + esc(link) + "' target='_blank' rel='noopener'>" + esc(/instagram\.com/i.test(link) ? "Ver Instagram" : /wa\.me|whatsapp/i.test(link) ? "Ver catálogo de WhatsApp" : "Ver web / catálogo") + "</a></p>" : "") +
+    linksHtml(resultLinks(r)) +
     (r.agregado ? "<p class='muted'>Ya está en el recorrido.</p>" : canMap ? "<button class='big quiet' data-act='bAdd' data-id='" + esc(job.id) + "' data-i='" + i + "'>Sumar al recorrido</button>" +
-      "<div class='bsub'>Va como: " + esc(bCatText(bCats())) + "</div>" : "") + "</div>";
+      "<div class='bsub'>Va como: " + esc(bCatText(catsPreview(r))) + "</div>" : "") + "</div>";
 }
 function renderBuscar() {
   var h = "<div class='card'><h2>Buscar proveedor por foto</h2><p class='muted'>Sacale una foto a la prenda (o a una foto de Instagram) y te busco mayoristas parecidos.</p>";
@@ -1238,6 +1350,44 @@ function showLocal(id) {
   if (id !== null) pushLocal();
   render(true); $("panel").scrollTop = 0;
 }
+
+(function () {
+  var drag = null;
+  function chipFrom(t) { return t && t.closest ? t.closest(".prioChip") : null; }
+  document.addEventListener("pointerdown", function (e) {
+    var chip = chipFrom(e.target);
+    if (!chip || !chip.closest("#prioRow")) return;
+    drag = { chip: chip, id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    chip.setPointerCapture && chip.setPointerCapture(e.pointerId);
+  });
+  document.addEventListener("pointermove", function (e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8) return;
+    drag.moved = true;
+    drag.chip.classList.add("dragging");
+    var row = $("prioRow"); if (!row) return;
+    var over = document.elementFromPoint(e.clientX, e.clientY);
+    var target = chipFrom(over);
+    if (!target || target === drag.chip || !row.contains(target)) return;
+    var rect = target.getBoundingClientRect();
+    var before = e.clientX < rect.left + rect.width / 2;
+    row.insertBefore(drag.chip, before ? target : target.nextSibling);
+  });
+  function finish(e) {
+    if (!drag || (e && e.pointerId !== drag.id)) return;
+    var moved = drag.moved;
+    drag.chip.classList.remove("dragging");
+    drag = null;
+    if (!moved) return;
+    var row = $("prioRow"); if (!row) return;
+    var order = Array.prototype.map.call(row.querySelectorAll(".prioChip"), function (b) { return b.getAttribute("data-cat"); });
+    savePriority(order);
+    refresh();
+  }
+  document.addEventListener("pointerup", finish);
+  document.addEventListener("pointercancel", finish);
+})();
+
 window.addEventListener("popstate", function () {
   if (R.mark) { closeMark(); if (ui.local !== null) pushLocal(); return; }
   if (ui.local === null) return;
@@ -1245,10 +1395,10 @@ window.addEventListener("popstate", function () {
   showLocal(null);
 });
 function renderLocales() {
-  var h = "<div class='card'><h2>Todos los locales (" + stores().length + ")</h2>";
-  stores().forEach(function (s) {
+  var h = prioHtml() + "<div class='card'><h2>Todos los locales (" + stores().length + ")</h2>";
+  orderedStores().forEach(function (s) {
     var i = cache.route.indexOf(s);
-    h += "<div class='row' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + " · " + esc((s.vende || []).join(", ")) + (i < 0 && stOf(s.id) === "pending" ? " · no hace falta" : "") + (s.extra ? " · sumado del buscador" : "") + "</span></div>" + "<button class='small' data-act='delStore' data-id='" + esc(s.id) + "'>Eliminar</button>" + "</div>";
+    h += "<div class='row' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + " · " + esc((s.vende || []).join(", ")) + (i < 0 && stOf(s.id) === "pending" ? " · no hace falta" : "") + (s.extra ? " · sumado del buscador" : "") + "</span>" + (s.extra ? linksHtml(s.links && s.links.length ? s.links : (s.web ? resultLinks({ link: s.web }) : [])) : "") + "</div>" + "<button class='small' data-act='delStore' data-id='" + esc(s.id) + "'>Eliminar</button>" + "</div>";
   });
   h += "</div>";
   if (loadHidden().length) h += "<button class='big quiet' data-act='restoreStores'>Volver a mostrar los locales eliminados</button>";
@@ -1296,6 +1446,7 @@ function refresh(fromGps) {
 
 // ---------- eventos ----------
 document.addEventListener("click", function (e) {
+  if (e.target && e.target.closest && e.target.closest("a.lnk")) return;
   var el = e.target; while (el && el !== document && !(el.getAttribute && el.getAttribute("data-act") || el.getAttribute && el.getAttribute("data-tab"))) el = el.parentNode;
   if (!el || el === document) return;
   var tab = el.getAttribute("data-tab");
