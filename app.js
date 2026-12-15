@@ -266,15 +266,162 @@ function prioHtml() {
   });
   return h + "</div></div>";
 }
+
+var DESTKEY = "compras-flores-destinos-v1";
+var DESTACT = "compras-flores-destino-activo-v1";
+function loadDestinos() {
+  var list = [];
+  try { list = JSON.parse(localStorage.getItem(DESTKEY) || "[]"); } catch (e) { list = []; }
+  if (!Array.isArray(list)) list = [];
+  var park = parking();
+  if (!list.some(function (d) { return d.id === "parking"; })) {
+    list.unshift({ id: "parking", nombre: "Estacionamiento", direccion: park.direccion || "", lat: park.lat, lng: park.lng });
+  }
+  return list;
+}
+function saveDestinos(list) { try { localStorage.setItem(DESTKEY, JSON.stringify(list)); } catch (e) {} }
+function loadDestinoActivo() {
+  try { return JSON.parse(localStorage.getItem(DESTACT) || "null"); } catch (e) { return null; }
+}
+function saveDestinoActivo(v) {
+  try { if (v) localStorage.setItem(DESTACT, JSON.stringify(v)); else localStorage.removeItem(DESTACT); } catch (e) {}
+}
+function destinoActivo() {
+  var a = loadDestinoActivo();
+  if (!a || !a.id) return null;
+  var d = loadDestinos().filter(function (x) { return x.id === a.id; })[0];
+  if (!d) return null;
+  return { id: d.id, nombre: d.nombre, lat: d.lat, lng: d.lng, modo: a.modo === "solo" ? "solo" : "comprando" };
+}
+function soloDestino() {
+  var d = destinoActivo();
+  return !!(d && d.modo === "solo") || ui.backToCar;
+}
+function destinoPunto() {
+  var d = destinoActivo();
+  if (d && d.modo === "solo") return d;
+  if (ui.backToCar) return parking();
+  return null;
+}
+function pathLenHasta(s, arr, end) {
+  var t = pathLen(s, arr);
+  if (!end) return t;
+  var last = arr.length ? arr[arr.length - 1] : s;
+  if (last) t += manh(last, end);
+  return t;
+}
+function planHacia(start, pts, end) {
+  if (!end) return planRoute(start, pts);
+  if (!pts.length) return [];
+  var best = nearest(start, pts), bl = pathLenHasta(start, best, end), improved = true, guard = 0;
+  while (improved && guard++ < 40) {
+    improved = false;
+    for (var i = 0; i < best.length - 1; i++) for (var j = i + 1; j < best.length; j++) {
+      var c = best.slice(0, i).concat(best.slice(i, j + 1).reverse(), best.slice(j + 1));
+      var l = pathLenHasta(start, c, end);
+      if (l + 1e-6 < bl) { best = c; bl = l; improved = true; }
+    }
+  }
+  return best;
+}
+function planByPriorityHasta(start, elig, end) {
+  var groups = {};
+  elig.forEach(function (s) {
+    var r = storeRank(s);
+    (groups[r] || (groups[r] = [])).push(s);
+  });
+  var ranks = Object.keys(groups).map(Number).sort(function (a, b) { return a - b; });
+  var route = [], prev = start;
+  ranks.forEach(function (r, idx) {
+    var part = planHacia(prev, groups[r], end);
+    route = route.concat(part);
+    if (part.length) prev = part[part.length - 1];
+  });
+  return route;
+}
+function paintDestBar() {
+  var bar = $("destBar");
+  if (!bar) return;
+  bar.hidden = ui.tab !== "ahora";
+  var input = $("destSearch");
+  var act = destinoActivo();
+  if (input && document.activeElement !== input) {
+    input.value = "";
+    input.placeholder = act ? ("Destino: " + act.nombre + (act.modo === "solo" ? " · solo ir" : " · comprando")) : "Elegir destino";
+  }
+}
+function destinosFiltrados(q) {
+  q = (q || "").trim().toLowerCase();
+  var out = [];
+  loadDestinos().forEach(function (d) {
+    if (!q || (d.nombre || "").toLowerCase().indexOf(q) >= 0 || (d.direccion || "").toLowerCase().indexOf(q) >= 0) out.push({ kind: "dest", id: d.id, nombre: d.nombre, detalle: d.direccion || "Destino guardado" });
+  });
+  stores().forEach(function (s) {
+    if (!q) return;
+    if ((s.nombre || "").toLowerCase().indexOf(q) >= 0 || (s.direccion || "").toLowerCase().indexOf(q) >= 0) out.push({ kind: "store", id: s.id, nombre: s.nombre, detalle: s.direccion || "Local" });
+  });
+  return out;
+}
+function renderDestResults() {
+  var box = $("destResults");
+  if (!box) return;
+  var q = $("destSearch") ? $("destSearch").value : "";
+  var list = destinosFiltrados(q);
+  var h = "";
+  list.forEach(function (d) {
+    h += "<button type='button' class='destItem' data-act='destPick' data-kind='" + d.kind + "' data-id='" + esc(d.id) + "'>" + esc(d.nombre) + "<small>" + esc(d.detalle) + "</small></button>";
+  });
+  h += "<button type='button' class='destItem' data-act='destSaveHere'>Guardar mi ubicación como destino<small>Queda fijo para elegirlo después</small></button>";
+  if (destinoActivo()) h += "<button type='button' class='destItem' data-act='destClear'>Sacar el destino fijo</button>";
+  box.innerHTML = h;
+  box.hidden = false;
+}
+function openDestinoModo(kind, id) {
+  var nombre = "", lat, lng, saveId = id;
+  if (kind === "store") {
+    var st = storeById(id);
+    if (!st) return;
+    nombre = st.nombre; lat = st.lat; lng = st.lng; saveId = "store-" + st.id;
+  } else {
+    var d = loadDestinos().filter(function (x) { return x.id === id; })[0];
+    if (!d) return;
+    nombre = d.nombre; lat = d.lat; lng = d.lng;
+  }
+  ui.destPick = { id: saveId, nombre: nombre, lat: lat, lng: lng, kind: kind };
+  var sheet = $("sheet");
+  sheet.innerHTML = "<div class='box' role='dialog' aria-modal='true' aria-label='Elegir destino'><h2 style='margin:0 0 8px'>" + esc(nombre) + "</h2>" +
+    "<button class='big' data-act='destMode' data-modo='solo'>Ir solamente a destino</button>" +
+    "<button class='big quiet' data-act='destMode' data-modo='comprando'>Ir a destino comprando</button>" +
+    (kind === "store" ? "<button class='big quiet' data-act='destKeep'>Dejar fijo este destino</button>" : "") +
+    "<button class='big quiet' data-act='visitNo'>Cancelar</button></div>";
+  sheet.hidden = false;
+  if ($("destResults")) $("destResults").hidden = true;
+}
+function activarDestino(modo) {
+  var p = ui.destPick;
+  if (!p) return;
+  var list = loadDestinos();
+  if (!list.some(function (d) { return d.id === p.id; })) {
+    list.push({ id: p.id, nombre: p.nombre, lat: p.lat, lng: p.lng, direccion: "" });
+    saveDestinos(list);
+  }
+  saveDestinoActivo({ id: p.id, modo: modo });
+  ui.backToCar = false;
+  $("sheet").hidden = true;
+  recompute(true); drawMap(false); render(); paintDestBar();
+}
+
 function recompute(force) {
   var start = currentStart();
+  var dest = destinoActivo();
   var elig = stores().filter(function (s) { return sigueEnRuta(s.id) && lookingFor(s).length > 0; });
-  var key = [start.src, start.id || "", elig.map(function (s) { return s.id + ":" + storeRank(s); }).join(","), priorityCats().join(","), ui.backToCar ? "car" : "", DATA.locales.length].join("|");
+  if (dest && dest.modo === "solo") elig = [];
+  var key = [start.src, start.id || "", elig.map(function (s) { return s.id + ":" + storeRank(s); }).join(","), priorityCats().join(","), ui.backToCar ? "car" : "", dest ? dest.id + ":" + dest.modo : "", DATA.locales.length].join("|");
   cache.start = start;
-  var same = !force && key === ui.lastRouteKey && cache.route.length;
+  var same = !force && key === ui.lastRouteKey && (cache.route.length || (dest && dest.modo === "solo"));
   if (!same) {
     ui.lastRouteKey = key;
-    cache.route = planByPriority(start, elig);
+    cache.route = dest && dest.modo === "comprando" ? planByPriorityHasta(start, elig, dest) : planByPriority(start, elig);
   } else {
     var ids = {};
     elig.forEach(function (s) { ids[s.id] = s; });
@@ -283,6 +430,8 @@ function recompute(force) {
   cache.navLegs = [];
   var prev = start;
   cache.route.forEach(function (s) { cache.navLegs.push(walkPath(prev, s)); prev = s; });
+  cache.destLeg = null;
+  if (dest && dest.modo === "comprando") cache.destLeg = walkPath(prev, dest);
   cache.legs = cache.navLegs.map(function (l) { return l.len; });
   return true;
 }
@@ -309,6 +458,10 @@ function drawMap(fit) {
   var f = focusStore();
   var pk = parking();
   L.marker([pk.lat, pk.lng], { icon: L.divIcon({ className: "", html: "<div class='parkp'>P</div>", iconSize: [32, 32], iconAnchor: [16, 16] }), zIndexOffset: 500 }).addTo(pinLayer).bindPopup("<b>" + esc(pk.nombre) + "</b><br>" + esc(pk.direccion));
+  var destPin = destinoActivo();
+  if (destPin && destPin.id !== "parking") {
+    L.marker([destPin.lat, destPin.lng], { icon: L.divIcon({ className: "", html: "<div class='parkp'>D</div>", iconSize: [32, 32], iconAnchor: [16, 16] }), zIndexOffset: 520 }).addTo(pinLayer).bindPopup("<b>" + esc(destPin.nombre) + "</b>");
+  }
   var n = 0;
   var order = cache.route.concat(stores().filter(function (s) { return cache.route.indexOf(s) < 0; }));
   order.forEach(function (s) {
@@ -323,20 +476,24 @@ function drawMap(fit) {
   });
   if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
   var pts = null;
-  if (ui.backToCar && cache.start) { var cp = walkPath(cache.start, parking()); pts = cp.pts; }
+  var solo = destinoPunto();
+  if (solo && cache.start) { pts = walkPath(cache.start, solo).pts; }
   else if (cache.navLegs.length) { pts = cache.navLegs[0].pts; }
+  else if (cache.destLeg) { pts = cache.destLeg.pts; }
   if (pts && pts.length > 1) {
     map.getPane("overlayPane").style.zIndex = 650;
     routeLine = L.polyline(pts.map(function (q) { var p = fromXY(q); return [p.lat, p.lng]; }), { color: ui.backToCar ? "#1f4fa3" : "#1a73e8", weight: 6, opacity: 0.95, dashArray: "10 8" }).addTo(map);
   }
-  var nextId = (ui.backToCar ? "__car" : (cache.route[0] ? cache.route[0].id : "")) + "|" + (cache.start ? cache.start.src : "");
+  var destNow = destinoActivo();
+  var nextId = (solo ? "dest:" + solo.lat : (cache.route[0] ? cache.route[0].id : (destNow ? "dest:" + destNow.id : ""))) + "|" + (cache.start ? cache.start.src : "") + "|" + (destNow ? destNow.modo : "");
   if (fit || nextId !== ui.fitNext) {
     ui.fitNext = nextId;
     var frame = [];
     if (pts && pts.length) frame = pts.map(function (q) { var p = fromXY(q); return [p.lat, p.lng]; });
     if (cache.start) frame.push([cache.start.lat, cache.start.lng]);
-    if (!ui.backToCar && cache.route[0]) frame.push([cache.route[0].lat, cache.route[0].lng]);
-    if (ui.backToCar) frame.push([pk.lat, pk.lng]);
+    if (!solo && cache.route[0]) frame.push([cache.route[0].lat, cache.route[0].lng]);
+    if (solo) frame.push([solo.lat, solo.lng]);
+    else if (!cache.route[0] && destNow) frame.push([destNow.lat, destNow.lng]);
     if (frame.length >= 2) map.fitBounds(frame, { padding: [48, 48], maxZoom: 18, animate: false });
     else if (frame.length === 1) map.setView(frame[0], 18);
   }
@@ -365,10 +522,12 @@ function updateMeMarker() {
   if (!meAcc) meAcc = L.circle(ll, { radius: r, color: "#1a73e8", weight: 1, fillOpacity: 0.12, interactive: false }).addTo(map);
   else { meAcc.setLatLng(ll); meAcc.setRadius(r); }
   if (ui.follow && ui.gpsOn && (SIM.on || nearZone(ui.gps))) {
-    var leg = ui.backToCar ? null : cache.navLegs[0];
+    var soloF = destinoPunto();
+    var leg = soloF ? null : cache.navLegs[0];
     var frame = [[ui.gps.lat, ui.gps.lng]];
-    if (ui.backToCar) frame.push([parking().lat, parking().lng]);
+    if (soloF) frame.push([soloF.lat, soloF.lng]);
     else if (cache.route[0]) frame.push([cache.route[0].lat, cache.route[0].lng]);
+    else if (destinoActivo()) frame.push([destinoActivo().lat, destinoActivo().lng]);
     if (leg && leg.pts) leg.pts.forEach(function (q) { var p = fromXY(q); frame.push([p.lat, p.lng]); });
     if (frame.length >= 2) map.fitBounds(frame, { padding: [56, 56], maxZoom: 18, animate: false });
     else map.setView(ll, map.getZoom(), { animate: false });
@@ -1799,6 +1958,7 @@ function showTab() {
   ["ahora", "gastos", "locales", "buscar"].forEach(function (t) { $("tab-" + t).hidden = t !== ui.tab; });
   Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === ui.tab); });
   render(true);
+  paintDestBar();
 }
 var lastDraw = 0;
 function refresh(fromGps) {
@@ -1888,6 +2048,38 @@ document.addEventListener("click", function (e) {
     case "pend": backPending(id); break;
     case "route": ui.focusId = null; refresh(); break;
     case "car": ui.backToCar = !ui.backToCar; recompute(true); drawMap(false); render(); break;
+    case "destPick": openDestinoModo(el.getAttribute("data-kind"), id); break;
+    case "destMode": activarDestino(el.getAttribute("data-modo")); break;
+    case "destKeep": {
+      var pkp = ui.destPick;
+      if (pkp) {
+        var lst = loadDestinos();
+        if (!lst.some(function (d) { return d.id === pkp.id; })) lst.push({ id: pkp.id, nombre: pkp.nombre, lat: pkp.lat, lng: pkp.lng, direccion: "" });
+        saveDestinos(lst);
+      }
+      break;
+    }
+    case "destSaveHere": {
+      if (!ui.gps) { ui.msg = "Para guardar el destino necesito tu ubicación."; render(); break; }
+      ui.destName = "";
+      $("sheet").innerHTML = "<div class='box' role='dialog' aria-modal='true' aria-label='Guardar destino'><h2 style='margin:0 0 8px'>Guardar destino</h2><label class='f'>Nombre<input id='destName' type='text' placeholder='Viajante'></label><button class='big' data-act='destSaveOk'>Guardar y dejar fijo</button><button class='big quiet' data-act='visitNo'>Cancelar</button></div>";
+      $("sheet").hidden = false;
+      if ($("destResults")) $("destResults").hidden = true;
+      break;
+    }
+    case "destSaveOk": {
+      var nom = $("destName") ? $("destName").value.trim() : "";
+      if (!nom) nom = "Viajante";
+      if (!ui.gps) break;
+      var nid = "d" + Date.now();
+      var lst2 = loadDestinos();
+      lst2.push({ id: nid, nombre: nom, lat: ui.gps.lat, lng: ui.gps.lng, direccion: "" });
+      saveDestinos(lst2);
+      $("sheet").hidden = true;
+      openDestinoModo("dest", nid);
+      break;
+    }
+    case "destClear": saveDestinoActivo(null); if ($("destResults")) $("destResults").hidden = true; recompute(true); drawMap(false); render(); paintDestBar(); break;
     case "focus": if (ui.swipeBlock) break; if (e.target.closest && e.target.closest(".swipe.open")) { var opened = e.target.closest(".swipe"); opened.classList.remove("open"); var frontOpen = opened.querySelector(".swipeFront"); if (frontOpen) frontOpen.style.transform = ""; break; } openStoreDetail(id); break;
     case "addcat": addCat(); break;
     case "delcat": delCat(el.getAttribute("data-c")); break;
@@ -2026,6 +2218,9 @@ document.addEventListener("change", function (e) {
 $("fileCam").addEventListener("change", function () { onFiles(this); });
 $("fileGal").addEventListener("change", function () { onFiles(this); });
 $("centerBtn").addEventListener("click", function () { ui.follow = true; $("centerBtn").hidden = true; updateMeMarker(); });
+document.addEventListener("focusin", function (e) { if (e.target && e.target.id === "destSearch") renderDestResults(); });
+document.addEventListener("input", function (e) { if (e.target && e.target.id === "destSearch") renderDestResults(); });
+
 
 // ---------- arranque ----------
 function boot() {
