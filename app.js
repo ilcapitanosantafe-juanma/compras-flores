@@ -1356,33 +1356,109 @@ function showLocal(id) {
 (function () {
   var drag = null;
   function chipFrom(t) { return t && t.closest ? t.closest(".prioChip") : null; }
+  function chipsOf(row) { return Array.prototype.filter.call(row.children, function (n) { return n.classList && n.classList.contains("prioChip"); }); }
+  function snapshot(row) {
+    var map = [];
+    chipsOf(row).forEach(function (c) { map.push({ el: c, r: c.getBoundingClientRect() }); });
+    if (drag && drag.ph) map.push({ el: drag.ph, r: drag.ph.getBoundingClientRect() });
+    return map;
+  }
+  function animateFrom(before) {
+    before.forEach(function (item) {
+      if (drag && item.el === drag.chip) return;
+      var now = item.el.getBoundingClientRect();
+      var dx = item.r.left - now.left, dy = item.r.top - now.top;
+      if (!dx && !dy) return;
+      item.el.style.transition = "none";
+      item.el.style.transform = "translate(" + dx + "px," + dy + "px)";
+      item.el.getBoundingClientRect();
+      item.el.style.transition = "transform .18s ease";
+      item.el.style.transform = "";
+    });
+  }
+  function lift() {
+    if (!drag || drag.lifted) return;
+    var chip = drag.chip, row = chip.parentNode;
+    var r = chip.getBoundingClientRect();
+    var ph = document.createElement("span");
+    ph.className = "prioGhost";
+    ph.style.width = r.width + "px";
+    ph.style.height = r.height + "px";
+    row.insertBefore(ph, chip);
+    drag.ph = ph;
+    drag.lifted = true;
+    drag.moved = true;
+    drag.offX = drag.x - r.left;
+    drag.offY = drag.y - r.top;
+    chip.classList.add("dragging");
+    chip.style.position = "fixed";
+    chip.style.left = r.left + "px";
+    chip.style.top = r.top + "px";
+    chip.style.width = r.width + "px";
+    chip.style.height = r.height + "px";
+    chip.style.zIndex = "40";
+    chip.style.margin = "0";
+    chip.style.pointerEvents = "none";
+    if (navigator.vibrate) try { navigator.vibrate(12); } catch (e) {}
+  }
+  function place(x, y) {
+    var chip = drag.chip;
+    chip.style.left = (x - drag.offX) + "px";
+    chip.style.top = (y - drag.offY - 26) + "px";
+    var row = $("prioRow"); if (!row || !drag.ph) return;
+    var before = snapshot(row);
+    var items = chipsOf(row).filter(function (c) { return c !== chip; });
+    var target = null, putBefore = true;
+    for (var i = 0; i < items.length; i++) {
+      var rc = items[i].getBoundingClientRect();
+      var cx = rc.left + rc.width / 2, cy = rc.top + rc.height / 2;
+      if (y < rc.top - 4) { target = items[i]; putBefore = true; break; }
+      if (y > rc.bottom + 4) continue;
+      if (x < cx) { target = items[i]; putBefore = true; break; }
+      target = items[i]; putBefore = false;
+    }
+    if (!target) row.appendChild(drag.ph);
+    else row.insertBefore(drag.ph, putBefore ? target : target.nextSibling);
+    animateFrom(before);
+  }
   document.addEventListener("pointerdown", function (e) {
     var chip = chipFrom(e.target);
     if (!chip || !chip.closest("#prioRow")) return;
-    drag = { chip: chip, id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    drag = { chip: chip, id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, lifted: false, ph: null, timer: null };
     chip.setPointerCapture && chip.setPointerCapture(e.pointerId);
+    drag.timer = setTimeout(lift, 180);
   });
   document.addEventListener("pointermove", function (e) {
     if (!drag || e.pointerId !== drag.id) return;
-    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8) return;
-    drag.moved = true;
-    drag.chip.classList.add("dragging");
-    var row = $("prioRow"); if (!row) return;
-    var over = document.elementFromPoint(e.clientX, e.clientY);
-    var target = chipFrom(over);
-    if (!target || target === drag.chip || !row.contains(target)) return;
-    var rect = target.getBoundingClientRect();
-    var before = e.clientX < rect.left + rect.width / 2;
-    row.insertBefore(drag.chip, before ? target : target.nextSibling);
-  });
+    var dist = Math.hypot(e.clientX - drag.x, e.clientY - drag.y);
+    if (!drag.lifted) {
+      if (dist < 10) return;
+      clearTimeout(drag.timer);
+      lift();
+    }
+    e.preventDefault();
+    place(e.clientX, e.clientY);
+  }, { passive: false });
   function finish(e) {
     if (!drag || (e && e.pointerId !== drag.id)) return;
-    var moved = drag.moved;
-    drag.chip.classList.remove("dragging");
+    clearTimeout(drag.timer);
+    var chip = drag.chip, lifted = drag.lifted, ph = drag.ph;
+    if (lifted && ph && ph.parentNode) ph.parentNode.insertBefore(chip, ph);
+    if (ph && ph.parentNode) ph.parentNode.removeChild(ph);
+    chip.classList.remove("dragging");
+    chip.style.position = "";
+    chip.style.left = "";
+    chip.style.top = "";
+    chip.style.width = "";
+    chip.style.height = "";
+    chip.style.zIndex = "";
+    chip.style.margin = "";
+    chip.style.pointerEvents = "";
+    chip.style.transform = "";
     drag = null;
-    if (!moved) return;
+    if (!lifted) return;
     var row = $("prioRow"); if (!row) return;
-    var order = Array.prototype.map.call(row.querySelectorAll(".prioChip"), function (b) { return b.getAttribute("data-cat"); });
+    var order = chipsOf(row).map(function (b) { return b.getAttribute("data-cat"); });
     savePriority(order);
     refresh();
   }
