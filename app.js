@@ -411,21 +411,48 @@ function activarDestino(modo) {
   recompute(true); drawMap(false); render(); paintDestBar();
 }
 
+
+var PROXKEY = "compras-flores-proxima-v1";
+function proximaId() {
+  try { return localStorage.getItem(PROXKEY) || ""; } catch (e) { return ""; }
+}
+function saveProxima(id) {
+  try { if (id) localStorage.setItem(PROXKEY, id); else localStorage.removeItem(PROXKEY); } catch (e) {}
+}
+function elegirProxima(id) {
+  var s = storeById(id);
+  if (!s) return;
+  if (stOf(id) === "visited" || stOf(id) === "bought" || stOf(id) === "notfound") setStatus(id, "pending");
+  var act = loadDestinoActivo();
+  if (act && act.modo === "solo") saveDestinoActivo(null);
+  ui.backToCar = false;
+  saveProxima(id);
+  recompute(true); drawMap(false); render(); paintDestBar();
+}
 function recompute(force) {
   var start = currentStart();
   var dest = destinoActivo();
   var elig = stores().filter(function (s) { return sigueEnRuta(s.id) && lookingFor(s).length > 0; });
+  var prox = proximaId();
+  var proxStore = prox ? stores().filter(function (s) { return s.id === prox; })[0] : null;
+  if (proxStore && stOf(prox) === "visited") { saveProxima(null); proxStore = null; prox = ""; }
+  if (proxStore && elig.indexOf(proxStore) < 0 && stOf(prox) !== "visited") elig = elig.concat([proxStore]);
   if (dest && dest.modo === "solo") elig = [];
-  var key = [start.src, start.id || "", elig.map(function (s) { return s.id + ":" + storeRank(s); }).join(","), priorityCats().join(","), ui.backToCar ? "car" : "", dest ? dest.id + ":" + dest.modo : "", DATA.locales.length].join("|");
+  var key = [start.src, start.id || "", elig.map(function (s) { return s.id + ":" + storeRank(s); }).join(","), priorityCats().join(","), ui.backToCar ? "car" : "", dest ? dest.id + ":" + dest.modo : "", prox || "", DATA.locales.length].join("|");
   cache.start = start;
   var same = !force && key === ui.lastRouteKey && (cache.route.length || (dest && dest.modo === "solo"));
   if (!same) {
     ui.lastRouteKey = key;
-    cache.route = dest && dest.modo === "comprando" ? planByPriorityHasta(start, elig, dest) : planByPriority(start, elig);
+    var rest = proxStore ? elig.filter(function (s) { return s.id !== proxStore.id; }) : elig;
+    var planned = dest && dest.modo === "comprando" ? planByPriorityHasta(proxStore || start, rest, dest) : planByPriority(proxStore || start, rest);
+    cache.route = proxStore && !(dest && dest.modo === "solo") ? [proxStore].concat(planned) : planned;
   } else {
     var ids = {};
     elig.forEach(function (s) { ids[s.id] = s; });
     cache.route = cache.route.filter(function (s) { return ids[s.id]; }).map(function (s) { return ids[s.id]; });
+    if (proxStore && cache.route[0] !== proxStore && ids[proxStore.id]) {
+      cache.route = [proxStore].concat(cache.route.filter(function (s) { return s.id !== proxStore.id; }));
+    }
   }
   cache.navLegs = [];
   var prev = start;
@@ -1385,7 +1412,8 @@ function openVisita(id) {
   var sheet = $("sheet");
   sheet.innerHTML = "<div class='box' role='dialog' aria-modal='true' aria-label='Visita de " + esc(s.nombre) + "'><h2 style='margin:0 0 10px'>" + esc(s.nombre) + "</h2>" +
     "<button class='big' data-act='visitSet' data-id='" + esc(id) + "' data-s='visited'>Ya lo visité</button>" +
-    "<button class='big quiet' data-act='visitSet' data-id='" + esc(id) + "' data-s='volver'>Tengo que volver</button>" +
+    "<button class='big quiet' data-act='visitSet' data-id='" + esc(id) + "' data-s='pending'>No lo visité</button>" +
+    "<button class='big quiet' data-act='visitNext' data-id='" + esc(id) + "'>Elegir como próxima ubicación</button>" +
     "<button class='big quiet' data-act='visitNo'>Cancelar</button></div>";
   sheet.hidden = false;
 }
@@ -2160,9 +2188,15 @@ document.addEventListener("click", function (e) {
     case "visitSet": {
       var next = el.getAttribute("data-s");
       $("sheet").hidden = true;
-      if (next === "volver") setStatus(id, "volver");
+      if (next === "pending") setStatus(id, "pending");
       else setStatus(id, "visited");
+      if (next !== "pending" && proximaId() === id) saveProxima(null);
       refresh(); drawMap(false);
+      break;
+    }
+    case "visitNext": {
+      $("sheet").hidden = true;
+      elegirProxima(id);
       break;
     }
     case "visitNo": $("sheet").hidden = true; break;
