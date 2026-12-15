@@ -182,19 +182,8 @@ function nextStop() { return cache.route[0] || null; }
 function focusStore() { return (ui.focusId && storeById(ui.focusId)) || nextStop(); }
 
 // ---------- mapa ----------
-var MAP_MIN_KEY = "compras-flores-mapa-min", mapMinPref = false;
 function applyMapLayout() {
-  var c = document.body.classList, solo = ui.tab === "ahora", min = mapMinPref && !solo;
-  var changed = c.contains("soloMapa") !== solo || c.contains("mapMin") !== min;
-  c.toggle("soloMapa", solo);
-  c.toggle("mapMin", min);
-  return changed;
-}
-function setMapMin(min) {
-  mapMinPref = min;
-  applyMapLayout();
-  try { localStorage.setItem(MAP_MIN_KEY, min ? "1" : "0"); } catch (err) {}
-  if (!min && map) requestAnimationFrame(function () { map.invalidateSize({pan:false}); });
+  document.body.classList.toggle("soloMapa", ui.tab === "ahora");
 }
 function initMap() {
   map = L.map("map", { zoomControl: false, attributionControl: true });
@@ -948,7 +937,9 @@ function render() {
   var ms = $("manualSel"); if (ms) ms.addEventListener("change", function () { if (ms.value) setManual(ms.value); });
 }
 function showTab() {
-  if (applyMapLayout() && map) map.invalidateSize({pan:true, animate:false});
+  var enteringMap = ui.tab === "ahora" && !document.body.classList.contains("soloMapa");
+  applyMapLayout();
+  if (enteringMap && map) map.invalidateSize({pan:true, animate:false});
   if (ui.tab === "buscar") { B.badge = false; paintBadge(); }
   ["ahora", "lista", "gastos", "locales", "buscar"].forEach(function (t) { $("tab-" + t).hidden = t !== ui.tab; });
   Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === ui.tab); });
@@ -1017,13 +1008,10 @@ document.addEventListener("input", function (e) { var t = e.target; if (t && t.i
 document.addEventListener("focusout", function (e) { var t = e.target; if (t && /^b(Nota|Codigo)$/.test(t.id || "")) setTimeout(function () { var a = document.activeElement; if (!(a && /^b(Nota|Codigo)$/.test(a.id || ""))) render(); }, 700); });
 $("fileCam").addEventListener("change", function () { onFiles(this); });
 $("fileGal").addEventListener("change", function () { onFiles(this); });
-$("mapMinBtn").addEventListener("click", function () { setMapMin(true); $("mapBar").focus(); });
-$("mapBar").addEventListener("click", function () { setMapMin(false); $("mapMinBtn").focus(); });
 $("centerBtn").addEventListener("click", function () { ui.follow = true; $("centerBtn").hidden = true; updateMeMarker(); });
 
 // ---------- arranque ----------
 function boot() {
-  try { mapMinPref = localStorage.getItem(MAP_MIN_KEY) === "1"; } catch (err) {}
   applyMapLayout();
   Promise.all([
     fetch("stores.json", { cache: "no-cache" }).then(function (r) { return r.json(); }),
