@@ -11,7 +11,7 @@ var ui = {
 var cache = { route: [], legs: [], navLegs: [], start: null, startSrc: "parking" };
 
 // ---------- almacenamiento ----------
-function emptyState() { return { purchases: [], gastosLocal: {}, status: {}, catState: {}, catsAdded: [], catsRemoved: [], manualPos: null }; }
+function emptyState() { return { purchases: [], gastosLocal: {}, status: {}, catState: {}, catsAdded: [], catsGastos: [], catsRemoved: [], manualPos: null }; }
 function load() {
   try { var raw = localStorage.getItem(KEY); if (raw) { var o = JSON.parse(raw); var e = emptyState(); for (var k in e) if (o[k] === undefined) o[k] = e[k]; return o; } } catch (err) {}
   return emptyState();
@@ -463,24 +463,61 @@ function saveMark(ids, que) {
     });
   });
 }
+function gastoKey(c) {
+  return (c || "").trim().replace(/\s+/g, " ").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+function gastoCats() {
+  var seen = Object.create(null);
+  seen.remito = true;
+  return allRubros().concat(S.catsGastos).filter(function (c) {
+    var key = gastoKey(c);
+    if (!key || seen[key]) return false;
+    seen[key] = true;
+    return true;
+  });
+}
+function markCatButton() {
+  return "<button class='small' data-act='remNew'>Agregar categoría</button>";
+}
+function editMarkCat() {
+  $("remAdd").innerHTML = "<form id='remForm'><label class='f' for='remName'>Nombre de la categoría</label>" +
+    "<input type='text' id='remName' placeholder='Ej.: Remera especial' maxlength='40'>" +
+    "<div id='remError' role='alert'></div><div class='pair'><button class='small' type='submit'>Agregar</button>" +
+    "<button class='small' type='button' data-act='remBack'>Volver</button></div></form>";
+  $("remForm").onsubmit = function (e) { e.preventDefault(); addMarkCat(); };
+  var input = $("remName");
+  input.focus();
+  input.scrollIntoView({ block: "center" });
+  setTimeout(function () { if (document.activeElement === input) input.scrollIntoView({ block: "center" }); }, 300);
+}
+function addMarkCat() {
+  if (!R.mark || R.mark.saving) return;
+  var name = $("remName").value.trim().replace(/\s+/g, " "), key = gastoKey(name);
+  if (!key) { $("remError").textContent = "Escribí el nombre de la categoría."; $("remName").focus(); return; }
+  var cat = gastoCats().concat("Remito").filter(function (c) { return gastoKey(c) === key; })[0];
+  if (!cat) {
+    var old = R.list.filter(function (r) { return gastoKey(r.que) === key; })[0];
+    cat = old ? old.que : name;
+    S.catsGastos.push(cat);
+    save();
+  }
+  chooseMark(cat);
+}
 function openMark(ids, i) {
   var r = R.list.filter(function (x) { return x.id === ids[i]; })[0];
   if (!r) { closeMark(); return; }
   if (!R.mark && ui.local === null) history.pushState({ mark: true }, "");
   R.mark = { ids: ids, i: i };
-  var sheet = $("sheet"), seen = Object.create(null), current = (r.que || "").toLowerCase();
-  var opts = allRubros().concat(["Remito", r.que]).filter(function (c) {
-    if (!c || seen[c.toLowerCase()]) return false;
-    seen[c.toLowerCase()] = true;
-    return true;
-  });
+  var sheet = $("sheet"), current = gastoKey(r.que), opts = gastoCats().concat("Remito");
+  if (current && !opts.some(function (c) { return gastoKey(c) === current; })) opts.push(r.que);
   sheet.innerHTML = "<div class='box remBox' role='dialog' aria-modal='true' aria-label='¿Qué es esta foto?'>" +
     "<div class='remHead'><img class='thumb' src='" + remUrl({ id: r.id, blob: r.thumb || r.blob }) + "' alt='Foto'>" +
     "<div>" + (ids.length > 1 ? "Foto " + (i + 1) + " de " + ids.length : "") + "<h2>¿Qué es esta foto?</h2>" + esc(localName(r.storeId)) + "</div></div>" +
     (i + 1 < ids.length ? "<label class='chk'><input type='checkbox' id='remAll'> Usar lo mismo para las que faltan</label>" : "") +
     "<div class='remGrid'>" + opts.map(function (c) {
-      return "<button class='small' data-act='remSet' data-c='" + esc(c) + "' aria-pressed='" + (c.toLowerCase() === current) + "'>" + esc(c) + "</button>";
-    }).join("") + "</div><button class='big quiet' data-act='remCancel'>" + (r.que ? "Cancelar" : "Dejar sin marcar") + "</button></div>";
+      return "<button class='small' data-act='remSet' data-c='" + esc(c) + "' aria-pressed='" + (gastoKey(c) === current) + "'>" + esc(c) + "</button>";
+    }).join("") + "<div id='remAdd'>" + markCatButton() + "</div></div>" +
+    "<button class='big quiet' data-act='remCancel'>" + (r.que ? "Cancelar" : "Dejar sin marcar") + "</button></div>";
   sheet.hidden = false;
 }
 function closeMark() {
@@ -502,6 +539,7 @@ function chooseMark(que) {
     else closeMark();
   }, function () {
     m.saving = false;
+    if (R.mark === m) render(true);
     alert("No pude guardar la marca. Probá de nuevo.");
   });
 }
@@ -1047,7 +1085,7 @@ function renderLocal(id, msg) {
   h += remBtns("local", id) + "</div><div class='card'><h2>Montos</h2>" +
     "<label class='f'>Total del remito ($)" + amountInput("id='receipt'", a.receipt) + "</label>" +
     "<p class='muted' id='receiptCheck'>" + receiptCheck(a) + "</p>";
-  allRubros().forEach(function (c) {
+  gastoCats().forEach(function (c) {
     h += "<label class='f'>" + esc(c) + amountInput("data-cat='" + esc(c) + "'", a.cats[c]) + "</label>";
   });
   return h + "<label class='f' for='otherCat'>Otra categoría</label><input type='text' id='otherCat' placeholder='Nombre'>" +
@@ -1072,7 +1110,9 @@ function setAmount(id, cat, amount) {
 function addExpenseCat() {
   var name = $("otherCat").value.trim(), amount = Number($("otherAmount").value.replace(/\./g, ""));
   if (!name || !(amount > 0)) { $("gError").textContent = "Escribí el nombre y un monto mayor a cero."; return; }
-  var cat = allRubros().filter(function (c) { return c.toLowerCase() === name.toLowerCase(); })[0];
+  var key = gastoKey(name);
+  if (key === "remito") { $("gError").textContent = "Usá el campo Total del remito."; return; }
+  var cat = gastoCats().filter(function (c) { return gastoKey(c) === key; })[0];
   setAmount(ui.local, cat || name, amount);
   ui.msg = ""; render(true);
 }
@@ -1193,6 +1233,8 @@ document.addEventListener("click", function (e) {
     case "remGal": pickFile(targetFromEl(el), false); break;
     case "buyRemDel": { var bi = Number(el.getAttribute("data-i")); var bc = R.buy.splice(bi, 1)[0]; if (bc && bc.tmpUrl) URL.revokeObjectURL(bc.tmpUrl); renderBuyRems(); break; }
     case "remMark": if (R.view) closeViewer(); openMark([id], 0); break;
+    case "remNew": editMarkCat(); break;
+    case "remBack": $("remAdd").innerHTML = markCatButton(); break;
     case "remSet": chooseMark(el.getAttribute("data-c")); break;
     case "remCancel": closeMark(); break;
     case "remView": openViewer(id); break;
