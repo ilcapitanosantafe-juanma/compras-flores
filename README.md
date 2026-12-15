@@ -69,3 +69,9 @@ En **Gastos** (y en la hoja **Compré**) se puede sacar una foto del remito o su
 ## Modo prueba (lejos de Flores)
 
 Si estás lejos de Flores, el mapa muestra la ruta que sale del estacionamiento y aparece el botón **Simular recorrido (prueba)**. El punto azul camina solo desde el estacionamiento (velocidad normal o x5). Arriba se ve **MODO PRUEBA**. Lo que marques en la prueba no se guarda; al tocar **Salir de la prueba** vuelven tus datos reales.
+
+## Buscar proveedor por foto (pestaña Buscar)
+Sacás una foto de la prenda y elegís:
+- **Búsqueda rápida** (2–3 min, paga por uso): la foto va al servidor del buscador y los resultados aparecen en la app. Pide un código de acceso la primera vez (queda guardado en el celu).
+- **Mandar a Timón** (5–15 min, gratis): abre el menú de compartir con la foto para mandarla al chat de Timón; si el celu no puede, la descarga.
+Los proveedores que sumás al recorrido quedan solo en este celu (no cambian `stores.json`).

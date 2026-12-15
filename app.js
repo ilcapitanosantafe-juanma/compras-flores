@@ -369,6 +369,7 @@ function onFiles(inp) {
   inp.value = "";
   if (!files.length || !target) return;
   if (target.kind === "loose" && !target.storeId) { ui.msg = "Elegí primero de qué local es el remito."; render(); return; }
+  if (target.kind === "search") { compress(files[0]).then(function (c) { if (!c.blob) throw new Error("sin blob"); onSearchPhoto(c); }).catch(function () { B.msg = "No pude leer la foto. Probá de nuevo."; render(); }); return; }
   R.busy = true;
   var chain = Promise.resolve(), added = 0, failed = 0;
   files.forEach(function (f) {
@@ -401,6 +402,7 @@ function remBtns(kind, id) {
 function targetFromEl(el) {
   var kind = el.getAttribute("data-kind"), id = el.getAttribute("data-id");
   if (kind === "buy") return { kind: "buy" };
+  if (kind === "search") return { kind: "search" };
   if (kind === "purchase") { var p = S.purchases.filter(function (x) { return x.id === id; })[0]; return { kind: "purchase", purchaseId: id, storeId: p ? p.storeId : null }; }
   var sel = $("looseStore"); return { kind: "loose", storeId: sel ? sel.value : "" };
 }
@@ -638,6 +640,159 @@ function gmapsUrl(list) {
   return "https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=" + d.lat + "," + d.lng + (wp ? "&waypoints=" + wp : "");
 }
 
+// ---------- buscador de proveedores por foto ----------
+// La foto va a un servidor propio (Búsqueda rápida) o se comparte para mandarla a Timón.
+// El código de acceso, las búsquedas y los locales sumados quedan guardados solo en este celu.
+var BUSCADOR_URL = "https://buscador-production-fdca062b.up.railway.app";
+var BKEY = "compras-flores-buscador-v1", XKEY = "compras-flores-extra-v1";
+var B = { photo: null, nota: "", codigo: "", codigoTmp: "", jobs: [], timer: null, rubro: "", askCode: false, badge: false, msg: "" };
+(function () { try { var o = JSON.parse(localStorage.getItem(BKEY) || "{}"); B.codigo = o.codigo || ""; B.jobs = o.jobs || []; } catch (e) {} })();
+function bSave() { try { localStorage.setItem(BKEY, JSON.stringify({ codigo: B.codigo, jobs: B.jobs.slice(0, 10) })); } catch (e) {} }
+function serverUrl() { try { return localStorage.getItem("compras-flores-buscador-url") || BUSCADOR_URL; } catch (e) { return BUSCADOR_URL; } }
+function loadExtra() { try { return JSON.parse(localStorage.getItem(XKEY) || "[]"); } catch (e) { return []; } }
+function saveExtra(l) { try { localStorage.setItem(XKEY, JSON.stringify(l)); } catch (e) {} }
+function mergeExtra() { loadExtra().forEach(function (s) { if (!storeById(s.id)) DATA.locales.push(s); }); }
+function blobToDataUrl(b) { return new Promise(function (res, rej) { var fr = new FileReader(); fr.onload = function () { res(fr.result); }; fr.onerror = function () { rej(fr.error); }; fr.readAsDataURL(b); }); }
+function photoName() { var d = new Date(), p = function (n) { return (n < 10 ? "0" : "") + n; }; return "prenda-flores-" + p(d.getDate()) + p(d.getMonth() + 1) + "-" + p(d.getHours()) + p(d.getMinutes()) + ".jpg"; }
+function bPhotoFile() { return B.photo ? new File([B.photo.blob], B.photo.name, { type: "image/jpeg" }) : null; }
+function onSearchPhoto(c) {
+  if (B.photo && B.photo.url) URL.revokeObjectURL(B.photo.url);
+  B.photo = { blob: c.blob, thumb: c.thumb, url: URL.createObjectURL(c.blob), name: photoName() };
+  B.msg = ""; render();
+}
+function bDiscard() { if (B.photo && B.photo.url) URL.revokeObjectURL(B.photo.url); B.photo = null; B.msg = ""; render(); }
+function bNotify(text) { B.msg = text; if (ui.tab !== "buscar") B.badge = true; try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) {} paintBadge(); render(); }
+function paintBadge() { var t = document.querySelector("#tabs [data-tab=buscar]"); if (t) t.classList.toggle("badge", !!B.badge); }
+// Mandar a Timón: menú de compartir del celu con la foto; si no se puede, la descarga.
+function sendToTimon() {
+  var f = bPhotoFile(); if (!f) return;
+  var text = "Para Timón: buscame proveedores de esta prenda" + (B.nota ? " (" + B.nota + ")" : "") + ".";
+  window.__lastShare = { name: f.name, type: f.type, size: f.size, text: text };
+  if (navigator.share && navigator.canShare && navigator.canShare({ files: [f] })) {
+    navigator.share({ files: [f], title: "Prenda para Timón", text: text }).then(function () { B.msg = "Listo. Cuando Timón conteste, te llega por el chat."; render(); }, function (e) { if (e && e.name === "AbortError") return; downloadPhoto(f); });
+    return;
+  }
+  downloadPhoto(f);
+}
+function downloadPhoto(f) { downloadBlob(f, f.name); B.msg = "Descargué la foto (carpeta Descargas). Mandásela al chat de Timón."; render(); }
+function bReadInputs() { var n = $("bNota"), c = $("bCodigo"), r = $("bRubro"); if (n) B.nota = n.value; if (c) B.codigoTmp = c.value; if (r) B.rubro = r.value; }
+function saveCode() { var v = String(B.codigoTmp || "").trim(); if (!v) return; B.codigo = v; B.askCode = false; B.codigoTmp = ""; bSave(); quickSearch(); }
+function quickSearch() {
+  if (!B.photo) return;
+  if (!B.codigo) { B.askCode = true; render(); return; }
+  B.msg = "Mandando la foto…"; render();
+  var photo = B.photo, nota = B.nota;
+  blobToDataUrl(photo.blob).then(function (img) {
+    return fetch(serverUrl() + "/buscar", { method: "POST", headers: { "Content-Type": "application/json", "X-Codigo": B.codigo }, body: JSON.stringify({ imagen: img, nota: nota }) });
+  }).then(function (r) {
+    return r.json().catch(function () { return {}; }).then(function (j) { return { st: r.status, j: j }; });
+  }).then(function (x) {
+    if (x.st === 401) { B.codigo = ""; bSave(); B.askCode = true; B.msg = "El código de acceso no es correcto. Cargalo de nuevo."; render(); return; }
+    if (x.st === 429) { B.msg = x.j.error === "ocupado" ? "El buscador está ocupado. Probá en un ratito o mandásela a Timón." : "Llegaste al límite de búsquedas por hora. Mandásela a Timón."; render(); return; }
+    if (x.st === 503) { B.msg = "La búsqueda rápida todavía no está activada (falta la clave de IA). Mientras, mandásela a Timón."; render(); return; }
+    if (x.st !== 202 || !x.j.id) { B.msg = "No pude empezar la búsqueda. Probá de nuevo o mandásela a Timón."; render(); return; }
+    return blobToDataUrl(photo.thumb || photo.blob).then(function (th) {
+      B.jobs.unshift({ id: x.j.id, t: Date.now(), estado: "buscando", nota: nota, thumb: th, resultados: [], prenda: "" });
+      bSave(); bDiscard(); B.nota = ""; B.msg = "Buscando… te aviso cuando termine (2–3 min). Podés seguir usando el mapa."; render(); bPoll();
+    });
+  }).catch(function () { B.msg = "Sin conexión con el buscador. Probá de nuevo o mandásela a Timón."; render(); });
+}
+function bPending() { return B.jobs.filter(function (j) { return j.estado === "buscando"; }); }
+function bPoll() {
+  if (B.timer) return;
+  B.timer = setInterval(function () {
+    var pend = bPending();
+    if (!pend.length) { clearInterval(B.timer); B.timer = null; return; }
+    pend.forEach(function (job) {
+      if (job.polling) return; job.polling = true;
+      fetch(serverUrl() + "/buscar/" + encodeURIComponent(job.id), { headers: { "X-Codigo": B.codigo } }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) { return { st: r.status, j: j }; });
+      }).then(function (x) {
+        job.polling = false;
+        if (x.st === 404) { job.estado = "error"; job.error = "La búsqueda se perdió en el servidor. Probá de nuevo."; }
+        else if (x.st === 200 && x.j.estado && x.j.estado !== "buscando") {
+          job.estado = x.j.estado; job.prenda = x.j.prenda || ""; job.aviso = x.j.aviso || ""; job.error = x.j.error || "";
+          job.resultados = (x.j.resultados || []).slice(0, 8);
+        } else if (Date.now() - job.t > 20 * 60000) { job.estado = "error"; job.error = "La búsqueda tardó demasiado. Probá de nuevo o mandásela a Timón."; }
+        else return;
+        bSave();
+        bNotify(job.estado === "listo" ? "¡Terminó la búsqueda! " + job.resultados.length + (job.resultados.length === 1 ? " proveedor encontrado." : " proveedores encontrados.") : "La búsqueda falló: " + (job.error || "error"));
+      }, function () { job.polling = false; });
+    });
+  }, 8000);
+}
+function addResultToRoute(jobId, i) {
+  var job = B.jobs.filter(function (j) { return j.id === jobId; })[0]; if (!job) return;
+  var r = job.resultados[i]; if (!r) return;
+  var rubro = B.rubro || missing()[0] || rubros()[0] || "Otros";
+  function put(lat, lng) {
+    var id = "x-" + safeName(r.nombre).toLowerCase() + "-" + Date.now().toString(36);
+    var s = { id: id, nombre: r.nombre, direccion: r.direccion || "", lat: lat, lng: lng, vende: [rubro], nota: [r.vende, r.precio ? "Precio: " + r.precio : "", r.minimo ? "Mínimo: " + r.minimo : ""].filter(Boolean).join(" · "), web: r.link || "", extra: true };
+    var l = loadExtra(); l.push(s); saveExtra(l); DATA.locales.push(s);
+    r.agregado = id; bSave();
+    B.msg = "Sumé " + r.nombre + " al recorrido (" + rubro + ")."; refresh(); drawMap(false);
+  }
+  if (isFinite(r.lat) && isFinite(r.lng) && r.lat !== null && r.lng !== null) { put(Number(r.lat), Number(r.lng)); return; }
+  if (!r.direccion) { B.msg = "No tiene dirección: no lo puedo poner en el mapa."; render(); return; }
+  B.msg = "Buscando la dirección en el mapa…"; render();
+  fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ar&q=" + encodeURIComponent(r.direccion + ", Ciudad Autónoma de Buenos Aires"), { headers: { "Accept-Language": "es" } })
+    .then(function (x) { return x.json(); }).then(function (a) {
+      var p = a && a[0] ? { lat: Number(a[0].lat), lng: Number(a[0].lon) } : null;
+      if (!p || !isFinite(p.lat) || euclid(p, parking()) > 6000) { B.msg = "No encontré " + r.direccion + " cerca de Flores. Queda solo en la lista."; render(); return; }
+      put(p.lat, p.lng);
+    }, function () { B.msg = "No pude ubicar la dirección (sin conexión)."; render(); });
+}
+function removeExtra(id) {
+  if (!confirm("¿Sacar este local que sumaste del buscador?")) return;
+  saveExtra(loadExtra().filter(function (s) { return s.id !== id; }));
+  DATA.locales = DATA.locales.filter(function (s) { return s.id !== id; });
+  B.jobs.forEach(function (j) { (j.resultados || []).forEach(function (r) { if (r.agregado === id) r.agregado = null; }); }); bSave();
+  if (ui.focusId === id) ui.focusId = null;
+  refresh();
+}
+function resultHtml(job, r, i) {
+  var link = /^https?:\/\//i.test(r.link || "") ? r.link : "";
+  var where = r.en_flores ? "En Flores" + (r.direccion ? ": " + r.direccion : "") : (r.direccion || "");
+  var canMap = (r.lat !== null && r.lat !== undefined && isFinite(r.lat)) || !!r.direccion;
+  return "<div class='res'><div class='rn'><span class='num'>" + (i + 1) + "</span>" + esc(r.nombre) + "</div>" +
+    (r.vende ? "<p>" + esc(r.vende) + "</p>" : "") + (r.parecido ? "<p class='muted'>Parecido: " + esc(r.parecido) + "</p>" : "") +
+    (r.precio ? "<p><b>Precio:</b> " + esc(r.precio) + "</p>" : "") + (r.minimo ? "<p><b>Mínimo:</b> " + esc(r.minimo) + "</p>" : "") +
+    (where ? "<p>" + esc(where) + "</p>" : "") +
+    (link ? "<p><a class='lnk' href='" + esc(link) + "' target='_blank' rel='noopener'>" + esc(/instagram\.com/i.test(link) ? "Ver Instagram" : /wa\.me|whatsapp/i.test(link) ? "Ver catálogo de WhatsApp" : "Ver web / catálogo") + "</a></p>" : "") +
+    (r.agregado ? "<p class='muted'>Ya está en el recorrido.</p>" : canMap ? "<button class='big quiet' data-act='bAdd' data-id='" + esc(job.id) + "' data-i='" + i + "'>Sumar al recorrido</button>" : "") + "</div>";
+}
+function renderBuscar() {
+  var h = "<div class='card'><h2>Buscar proveedor por foto</h2><p class='muted'>Sacale una foto a la prenda (o a una foto de Instagram) y te busco mayoristas parecidos.</p>";
+  if (!B.photo) {
+    h += "<div class='pair'><button class='big' data-act='remCam' data-kind='search'>Sacar foto</button><button class='big quiet' data-act='remGal' data-kind='search'>Subir de la galería</button></div>";
+  } else {
+    h += "<div class='bfoto'><div class='bimg'><img src='" + B.photo.url + "' alt='Prenda a buscar'><button class='small' data-act='bDiscard'>Otra foto</button></div>" +
+      "<div class='bopts'><div><button class='big' data-act='bQuick'>Búsqueda rápida</button><div class='bsub'>2–3 min · paga por uso</div></div>" +
+      "<div><button class='big quiet' data-act='bTimon'>Mandar a Timón</button><div class='bsub'>5–15 min · gratis</div></div></div></div>" +
+      "<label class='f'>Qué buscás (opcional)</label><input id='bNota' type='text' placeholder='Ej: bermuda sastrera, curva 38 a 48' value='" + esc(B.nota) + "'>";
+    if (B.askCode) h += "<div class='card warn'><p>Poné el código de acceso del buscador (se carga una sola vez y queda en este celu).</p><input id='bCodigo' type='password' autocomplete='off' value='" + esc(B.codigoTmp || "") + "'><button class='big' data-act='bCode'>Guardar y buscar</button></div>";
+  }
+  if (B.msg) h += "<div class='card ok'><p>" + esc(B.msg) + "</p></div>";
+  h += "</div>";
+  if (B.jobs.length) {
+    var rub = allRubros(), sel = B.rubro || missing()[0] || rub[0] || "";
+    h += "<label class='f'>Si sumás uno al recorrido, va como</label><select id='bRubro'>" + rub.map(function (c) { return "<option" + (c === sel ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("") + "</select>";
+  }
+  B.jobs.forEach(function (job) {
+    h += "<div class='card'><div class='bhead'>" + (job.thumb ? "<img src='" + job.thumb + "' alt=''>" : "") + "<div><b>" + esc(job.prenda || job.nota || "Búsqueda") + "</b><div class='muted'>" + new Date(job.t).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) + " · " +
+      (job.estado === "buscando" ? "Buscando…" : job.estado === "listo" ? job.resultados.length + " resultados" : "No se pudo") + "</div></div></div>";
+    if (job.estado === "buscando") h += "<p class='muted'>Buscando… te aviso cuando termine. Podés seguir con el mapa.</p>";
+    else if (job.estado === "error") h += "<p class='muted'>" + esc(job.error || "Falló la búsqueda.") + "</p>";
+    else {
+      if (job.aviso) h += "<p class='muted'>" + esc(job.aviso) + "</p>";
+      if (!job.resultados.length) h += "<p>No encontré proveedores parecidos. Probá mandársela a Timón.</p>";
+      job.resultados.forEach(function (r, i) { h += resultHtml(job, r, i); });
+    }
+    h += "<button class='small' data-act='bDelJob' data-id='" + esc(job.id) + "'>Borrar esta búsqueda</button></div>";
+  });
+  return h;
+}
+
 // ---------- pantalla ----------
 function statusTag(id) { var s = stOf(id); return s === "bought" ? "<span class='tag bought'>Compré</span>" : s === "notfound" ? "<span class='tag notfound'>No encontré</span>" : ""; }
 function legendHtml() {
@@ -742,7 +897,7 @@ function renderLocales() {
   var h = "<div class='card'><h2>Todos los locales (" + stores().length + ")</h2>";
   stores().forEach(function (s) {
     var i = cache.route.indexOf(s);
-    h += "<div class='row' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + " · " + esc((s.vende || []).join(", ")) + (i < 0 && stOf(s.id) === "pending" ? " · no hace falta" : "") + "</span></div></div>";
+    h += "<div class='row' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + " · " + esc((s.vende || []).join(", ")) + (i < 0 && stOf(s.id) === "pending" ? " · no hace falta" : "") + (s.extra ? " · sumado del buscador" : "") + "</span></div>" + (s.extra ? "<button class='small' data-act='xDel' data-id='" + esc(s.id) + "'>Quitar</button>" : "") + "</div>";
   });
   h += "</div><button class='big danger' data-act='reset'>Borrar todo lo que cargué</button>";
   return h;
@@ -756,11 +911,16 @@ function render() {
   $("tab-gastos").innerHTML = ui.tab === "gastos" ? renderGastos() : "";
   if (looseSel && $("looseStore")) $("looseStore").value = looseSel;
   $("tab-locales").innerHTML = ui.tab === "locales" ? renderLocales() : "";
+  var act = document.activeElement, actId = act && act.id && /^b(Nota|Codigo)$/.test(act.id) ? act.id : null, selS = act && actId ? act.selectionStart : null;
+  if (ui.tab === "buscar") bReadInputs();
+  $("tab-buscar").innerHTML = ui.tab === "buscar" ? renderBuscar() : "";
+  if (actId && $(actId)) { $(actId).focus(); try { $(actId).setSelectionRange(selS, selS); } catch (e) {} }
   $("panel").scrollTop = scroll;
   var ms = $("manualSel"); if (ms) ms.addEventListener("change", function () { if (ms.value) setManual(ms.value); });
 }
 function showTab() {
-  ["ahora", "lista", "gastos", "locales"].forEach(function (t) { $("tab-" + t).hidden = t !== ui.tab; });
+  if (ui.tab === "buscar") { B.badge = false; paintBadge(); }
+  ["ahora", "lista", "gastos", "locales", "buscar"].forEach(function (t) { $("tab-" + t).hidden = t !== ui.tab; });
   Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === ui.tab); });
   render();
 }
@@ -809,9 +969,18 @@ document.addEventListener("click", function (e) {
     case "remClose": closeViewer(); break;
     case "remDel": if (confirm("¿Borrar este remito?")) remDelete(id).then(remLoad).then(function () { closeViewer(); render(); }); break;
     case "remExport": exportRemitos(); break;
+    case "bQuick": bReadInputs(); quickSearch(); break;
+    case "bTimon": bReadInputs(); sendToTimon(); break;
+    case "bCode": bReadInputs(); saveCode(); break;
+    case "bDiscard": bDiscard(); break;
+    case "bAdd": bReadInputs(); addResultToRoute(id, Number(el.getAttribute("data-i"))); break;
+    case "bDelJob": B.jobs = B.jobs.filter(function (j) { return j.id !== id; }); bSave(); render(); break;
+    case "xDel": e.stopPropagation(); removeExtra(id); break;
     case "reset": if (confirm("¿Borrar todas las compras, remitos y estados de este celu?")) { S = emptyState(); save(); ui.focusId = null; ui.msg = ""; remClear().then(remLoad, remLoad).then(function () { refresh(); }); } break;
   }
 });
+document.addEventListener("input", function (e) { var t = e.target; if (t && t.id === "bNota") B.nota = t.value; else if (t && t.id === "bCodigo") B.codigoTmp = t.value; });
+document.addEventListener("change", function (e) { var t = e.target; if (t && t.id === "bRubro") B.rubro = t.value; });
 $("fileCam").addEventListener("change", function () { onFiles(this); });
 $("fileGal").addEventListener("change", function () { onFiles(this); });
 $("centerBtn").addEventListener("click", function () { ui.follow = true; $("centerBtn").hidden = true; updateMeMarker(); });
@@ -822,10 +991,11 @@ function boot() {
     fetch("stores.json", { cache: "no-cache" }).then(function (r) { return r.json(); }),
     fetch("walk.json", { cache: "no-cache" }).then(function (r) { return r.json(); }).catch(function () { return { ways: [] }; })
   ]).then(function (res) {
-    DATA = res[0]; WALK = res[1]; buildGraph();
+    DATA = res[0]; WALK = res[1]; mergeExtra(); buildGraph();
     initMap(); recompute(true); drawMap(true); showTab();
     remLoad().then(function () { render(); });
-    window.__app = { R: R, ui: ui, S: function () { return S; }, cache: cache };
+    window.__app = { R: R, ui: ui, S: function () { return S; }, cache: cache, B: B };
+    paintBadge(); if (bPending().length) bPoll();
   }).catch(function (err) {
     $("tab-ahora").innerHTML = "<div class='card err'><p>No pude cargar la lista de locales. Revisá la conexión y recargá.</p></div>";
   });
