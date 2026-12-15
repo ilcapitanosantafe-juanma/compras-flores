@@ -141,6 +141,7 @@ function storeById(id) { for (var i = 0; i < DATA.locales.length; i++) if (DATA.
 function rubros() { var r = DATA.rubros.concat(S.catsAdded).filter(function (c) { return S.catsRemoved.indexOf(c) < 0; }); return r; }
 function allRubros() { var r = rubros(); S.purchases.forEach(function (p) { if (r.indexOf(p.cat) < 0) r.push(p.cat); }); return r; }
 function stOf(id) { return S.status[id] ? S.status[id].s : "pending"; }
+function sigueEnRuta(id) { var s = stOf(id); return s === "pending" || s === "volver"; }
 function missing() { return rubros().filter(function (c) { return !(S.catState[c] && S.catState[c].done); }); }
 function lookingFor(s) { var m = missing(); return (s.vende || []).filter(function (c) { return m.indexOf(c) >= 0; }); }
 function spentBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.amount; }, 0); }
@@ -248,7 +249,7 @@ function prioHtml() {
 }
 function recompute(force) {
   var start = currentStart();
-  var elig = stores().filter(function (s) { return stOf(s.id) === "pending" && lookingFor(s).length > 0; });
+  var elig = stores().filter(function (s) { return sigueEnRuta(s.id) && lookingFor(s).length > 0; });
   var key = [Math.round(toXY(start)[0] / 15), Math.round(toXY(start)[1] / 15), elig.map(function (s) { return s.id + ":" + storeRank(s); }).join(","), priorityCats().join(","), ui.backToCar ? "car" : "", DATA.locales.length].join("|");
   cache.start = start;
   if (!force && key === ui.lastRouteKey) return false;
@@ -1152,6 +1153,21 @@ function renderBuscar() {
 
 // ---------- pantalla ----------
 function statusTag(id) { var s = stOf(id); return s === "bought" ? "<span class='tag bought'>Compré</span>" : s === "notfound" ? "<span class='tag notfound'>No encontré</span>" : ""; }
+function visitaLabel(id) {
+  var s = stOf(id);
+  if (s === "visited") return "Ya lo visité";
+  if (s === "volver") return "Tengo que volver";
+  return "No lo visité";
+}
+function openVisita(id) {
+  var s = storeById(id); if (!s) return;
+  var sheet = $("sheet");
+  sheet.innerHTML = "<div class='box' role='dialog' aria-modal='true' aria-label='Visita de " + esc(s.nombre) + "'><h2 style='margin:0 0 10px'>" + esc(s.nombre) + "</h2>" +
+    "<button class='big' data-act='visitSet' data-id='" + esc(id) + "' data-s='visited'>Ya lo visité</button>" +
+    "<button class='big quiet' data-act='visitSet' data-id='" + esc(id) + "' data-s='volver'>Tengo que volver</button>" +
+    "<button class='big quiet' data-act='visitNo'>Cancelar</button></div>";
+  sheet.hidden = false;
+}
 function legendHtml() {
   var cats = []; cache.route.forEach(function (s) { var c = lookingFor(s)[0]; if (c && cats.indexOf(c) < 0) cats.push(c); });
   var h = cats.map(function (c) { return "<span><i style='background:" + PALETTE[Math.max(0, rubros().indexOf(c)) % PALETTE.length] + "'></i>" + esc(c) + "</span>"; }).join("");
@@ -1521,7 +1537,9 @@ function renderLocales() {
   var h = prioHtml() + "<div class='card'><h2>Todos los locales (" + stores().length + ")</h2>";
   orderedStores().forEach(function (s) {
     var i = cache.route.indexOf(s);
-    h += "<div class='row' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + " · " + esc((s.vende || []).join(", ")) + (i < 0 && stOf(s.id) === "pending" ? " · no hace falta" : "") + (s.extra ? " · sumado del buscador" : "") + "</span>" + (s.extra ? linksHtml(s.links && s.links.length ? s.links : (s.web ? resultLinks({ link: s.web }) : [])) : "") + "</div>" + "<button class='small' data-act='delStore' data-id='" + esc(s.id) + "'>Eliminar</button>" + "</div>";
+    var vst = stOf(s.id);
+    var visitBtn = "<button type='button' class='small visit" + (vst === "visited" ? " on" : vst === "volver" ? " volver" : "") + "' data-act='visited' data-id='" + esc(s.id) + "'>" + esc(visitaLabel(s.id)) + "</button>";
+    h += "<div class='swipe'><button type='button' class='swipeDel' data-act='delStore' data-id='" + esc(s.id) + "'>Eliminar</button><div class='row swipeFront' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + " · " + esc((s.vende || []).join(", ")) + (i < 0 && sigueEnRuta(s.id) ? " · no hace falta" : "") + (s.extra ? " · sumado del buscador" : "") + "</span>" + (s.extra ? linksHtml(s.links && s.links.length ? s.links : (s.web ? resultLinks({ link: s.web }) : [])) : "") + "</div>" + visitBtn + "</div></div>";
   });
   h += "</div>";
   if (loadHidden().length) h += "<button class='big quiet' data-act='restoreStores'>Volver a mostrar los locales eliminados</button>";
@@ -1568,6 +1586,60 @@ function refresh(fromGps) {
   void lastDraw;
 }
 
+
+(function () {
+  var sw = null;
+  var REVEAL = 108;
+  function closeAll(except) {
+    document.querySelectorAll(".swipe.open").forEach(function (el) {
+      if (el === except) return;
+      el.classList.remove("open");
+      var f = el.querySelector(".swipeFront");
+      if (f) f.style.transform = "";
+    });
+  }
+  document.addEventListener("pointerdown", function (e) {
+    var front = e.target.closest && e.target.closest(".swipeFront");
+    if (!front || !front.closest("#tab-locales")) {
+      if (!(e.target.closest && e.target.closest(".swipeDel"))) closeAll(null);
+      return;
+    }
+    var box = front.closest(".swipe");
+    sw = { box: box, front: front, id: e.pointerId, x: e.clientX, y: e.clientY, dx: box.classList.contains("open") ? -REVEAL : 0, moved: false, open: box.classList.contains("open"), horiz: false };
+  });
+  document.addEventListener("pointermove", function (e) {
+    if (!sw || e.pointerId !== sw.id) return;
+    var dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+    if (!sw.horiz) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (Math.abs(dy) > Math.abs(dx)) { sw = null; return; }
+      sw.horiz = true;
+      sw.moved = true;
+      closeAll(sw.box);
+    }
+    e.preventDefault();
+    var base = sw.open ? -REVEAL : 0;
+    var x = Math.max(-REVEAL - 16, Math.min(0, base + dx));
+    sw.dx = x;
+    sw.front.style.transition = "none";
+    sw.front.style.transform = "translateX(" + x + "px)";
+  }, { passive: false });
+  function endSwipe(e) {
+    if (!sw || (e && e.pointerId != null && e.pointerId !== sw.id)) return;
+    var cur = sw;
+    sw = null;
+    cur.front.style.transition = "";
+    if (!cur.horiz) return;
+    var open = cur.dx < -46;
+    cur.box.classList.toggle("open", open);
+    cur.front.style.transform = open ? "translateX(-" + REVEAL + "px)" : "";
+    ui.swipeBlock = true;
+    setTimeout(function () { ui.swipeBlock = false; }, 400);
+  }
+  document.addEventListener("pointerup", endSwipe);
+  document.addEventListener("pointercancel", endSwipe);
+})();
+
 // ---------- eventos ----------
 document.addEventListener("click", function (e) {
   if (e.target && e.target.closest && e.target.closest("a.lnk")) return;
@@ -1592,7 +1664,7 @@ document.addEventListener("click", function (e) {
     case "pend": backPending(id); break;
     case "route": ui.focusId = null; refresh(); break;
     case "car": ui.backToCar = !ui.backToCar; recompute(true); drawMap(false); render(); break;
-    case "focus": ui.focusId = id; ui.tab = "ahora"; ui.msg = ""; var s = storeById(id); showTab(); drawMap(false); if (s) flyTo(s); window.scrollTo(0, 0); $("panel").scrollTop = 0; break;
+    case "focus": if (ui.swipeBlock) break; if (e.target.closest && e.target.closest(".swipe.open")) { var opened = e.target.closest(".swipe"); opened.classList.remove("open"); var frontOpen = opened.querySelector(".swipeFront"); if (frontOpen) frontOpen.style.transform = ""; break; } ui.focusId = id; ui.tab = "ahora"; ui.msg = ""; var s = storeById(id); showTab(); drawMap(false); if (s) flyTo(s); window.scrollTo(0, 0); $("panel").scrollTop = 0; break;
     case "addcat": addCat(); break;
     case "delcat": delCat(el.getAttribute("data-c")); break;
     case "cat": toggleCat(el.getAttribute("data-c"), el.checked); break;
@@ -1668,6 +1740,16 @@ document.addEventListener("click", function (e) {
     case "bDelJob": B.jobs = B.jobs.filter(function (j) { return j.id !== id; }); bSave(); render(); break;
     case "xDel": e.stopPropagation(); removeExtra(id); break;
     case "delStore": e.stopPropagation(); deleteStore(id); break;
+    case "visited": e.stopPropagation(); openVisita(id); break;
+    case "visitSet": {
+      var next = el.getAttribute("data-s");
+      $("sheet").hidden = true;
+      if (next === "volver") setStatus(id, "volver");
+      else setStatus(id, "visited");
+      refresh(); drawMap(false);
+      break;
+    }
+    case "visitNo": $("sheet").hidden = true; break;
     case "restoreStores": restoreStores(); break;
     case "reset": if (confirm("¿Borrar todas las compras, fotos y estados de este celu?")) { closeMark(); S = emptyState(); save(); ui.local = null; ui.items = {}; ui.edited = {}; ui.focusId = null; ui.msg = ""; remClear().then(remLoad, remLoad).then(function () { refresh(); }); } break;
   }

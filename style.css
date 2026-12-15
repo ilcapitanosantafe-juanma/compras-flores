@@ -122,3 +122,14 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 .row .lnk{display:inline-block;margin-top:4px;margin-right:8px}
 
 .gpsNote{position:absolute;left:10px;right:10px;top:10px;z-index:800;background:#fff;color:#1a1a1a;border-radius:12px;padding:10px 12px;font-size:15px;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+
+.swipe{position:relative;overflow:hidden;border-bottom:1px solid #eee;background:#fff}
+.swipe:last-child{border-bottom:0}
+.swipe .row{border-bottom:0}
+.swipeDel{position:absolute;top:0;right:0;bottom:0;width:108px;border:0;background:#d32f2f;color:#fff;font-size:16px;font-weight:700}
+.swipeFront{position:relative;z-index:1;background:#fff;transition:transform .18s ease;touch-action:pan-y}
+.tag.visited{background:#e4e8f7;color:#1f3d7a}
+.small.visit{flex:0 0 auto;max-width:132px;white-space:normal;line-height:1.15;font-weight:600}
+.small.visit.on{background:#1f4fa3;color:#fff;border-color:#1f4fa3}
+.small.visit.volver{background:#fff4d6;border-color:#d6a400;color:#6a4b00}
+#sheet .box .big{width:100%;margin-top:8px}
