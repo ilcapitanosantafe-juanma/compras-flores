@@ -182,6 +182,14 @@ function nextStop() { return cache.route[0] || null; }
 function focusStore() { return (ui.focusId && storeById(ui.focusId)) || nextStop(); }
 
 // ---------- mapa ----------
+var MAP_MIN_KEY = "compras-flores-mapa-min";
+function setMapMin(min, guardar) {
+  document.body.classList.toggle("mapMin", min);
+  if (guardar) {
+    try { localStorage.setItem(MAP_MIN_KEY, min ? "1" : "0"); } catch (err) {}
+  }
+  if (!min && map) requestAnimationFrame(function () { map.invalidateSize({pan:false}); });
+}
 function initMap() {
   map = L.map("map", { zoomControl: false, attributionControl: true });
   L.control.zoom({ position: "topright" }).addTo(map);
@@ -984,10 +992,15 @@ document.addEventListener("change", function (e) { var t = e.target; if (t && t.
 document.addEventListener("focusout", function (e) { var t = e.target; if (t && /^b(Nota|Codigo)$/.test(t.id || "")) setTimeout(function () { var a = document.activeElement; if (!(a && /^b(Nota|Codigo)$/.test(a.id || ""))) render(); }, 700); });
 $("fileCam").addEventListener("change", function () { onFiles(this); });
 $("fileGal").addEventListener("change", function () { onFiles(this); });
+$("mapMinBtn").addEventListener("click", function () { setMapMin(true, true); $("mapBar").focus(); });
+$("mapBar").addEventListener("click", function () { setMapMin(false, true); $("mapMinBtn").focus(); });
 $("centerBtn").addEventListener("click", function () { ui.follow = true; $("centerBtn").hidden = true; updateMeMarker(); });
 
 // ---------- arranque ----------
 function boot() {
+  var min = false;
+  try { min = localStorage.getItem(MAP_MIN_KEY) === "1"; } catch (err) {}
+  setMapMin(min, false);
   Promise.all([
     fetch("stores.json", { cache: "no-cache" }).then(function (r) { return r.json(); }),
     fetch("walk.json", { cache: "no-cache" }).then(function (r) { return r.json(); }).catch(function () { return { ways: [] }; })
