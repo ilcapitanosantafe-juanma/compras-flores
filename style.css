@@ -152,6 +152,7 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 #destSearch{width:100%;min-height:44px;border:1px solid #c9c5bc;border-radius:12px;padding:8px 12px;font-size:16px;background:#f6f5f2}
 .destResults{position:absolute;left:10px;right:10px;top:56px;background:#fff;border-radius:12px;box-shadow:0 4px 16px rgba(0,0,0,.2);max-height:46vh;overflow:auto;z-index:1200}
 .destItem{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #eee;background:#fff;padding:12px;font-size:16px}
+.destHint{color:#666}
 .destItem small{display:block;color:#666;margin-top:2px}
 .destActive{display:flex;gap:8px;align-items:center}
 .destActive span{flex:1;font-weight:700}

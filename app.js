@@ -291,7 +291,7 @@ function destinoActivo() {
   if (!a || !a.id) return null;
   var d = loadDestinos().filter(function (x) { return x.id === a.id; })[0];
   if (!d) return null;
-  return { id: d.id, nombre: d.nombre, lat: d.lat, lng: d.lng, modo: a.modo === "solo" ? "solo" : "comprando" };
+  return { id: d.id, nombre: d.nombre, lat: d.lat, lng: d.lng, modo: a.modo === "solo" ? "solo" : a.modo === "marcado" ? "marcado" : "comprando" };
 }
 function soloDestino() {
   var d = destinoActivo();
@@ -347,7 +347,7 @@ function paintDestBar() {
   var act = destinoActivo();
   if (input && document.activeElement !== input) {
     input.value = "";
-    input.placeholder = act ? ("Destino: " + act.nombre + (act.modo === "solo" ? " · solo ir" : " · comprando")) : "Elegir destino";
+    input.placeholder = act ? ("Destino: " + act.nombre + (act.modo === "solo" ? " · solo ir" : act.modo === "marcado" ? " · marcado" : " · comprando")) : "Elegir destino";
   }
 }
 function destinosFiltrados(q) {
@@ -371,10 +371,81 @@ function renderDestResults() {
   list.forEach(function (d) {
     h += "<button type='button' class='destItem' data-act='destPick' data-kind='" + d.kind + "' data-id='" + esc(d.id) + "'>" + esc(d.nombre) + "<small>" + esc(d.detalle) + "</small></button>";
   });
+  // Direcciones de calle encontradas (Nominatim), limitadas a CABA y alrededores cercanos.
+  var qt = q.trim();
+  if (qt.length >= 3 && dirBusca.q === qt) {
+    if (dirBusca.estado === "buscando") h += "<div class='destItem destHint'>Buscando direcciones…</div>";
+    dirBusca.items.forEach(function (d, i) {
+      h += "<button type='button' class='destItem destDir' data-act='destPick' data-kind='dir' data-id='" + i + "'>" + esc(d.nombre) + "<small>" + esc(d.detalle) + "</small></button>";
+    });
+    if (dirBusca.estado === "nada" && !list.length) h += "<div class='destItem destHint'>No encontré esa dirección en Ciudad de Buenos Aires ni alrededores</div>";
+    if (dirBusca.estado === "error") h += "<div class='destItem destHint'>No pude buscar la dirección (sin conexión)</div>";
+  }
   h += "<button type='button' class='destItem' data-act='destSaveHere'>Guardar mi ubicación como destino<small>Queda fijo para elegirlo después</small></button>";
   if (destinoActivo()) h += "<button type='button' class='destItem' data-act='destClear'>Sacar el destino fijo</button>";
-  box.innerHTML = h;
+  // Si no cambió nada, no se reescribe la lista (evita perder un toque).
+  if (box.getAttribute("data-html") !== h) { box.innerHTML = h; box.setAttribute("data-html", h); }
   box.hidden = false;
+}
+// Búsqueda de direcciones: espera a que deje de escribir y hace una sola consulta por texto.
+var dirBusca = { q: "", items: [], estado: "", timer: null, seq: 0, cache: {} };
+var DIR_BOX = { o: -58.64, n: -34.48, e: -58.28, s: -34.76 };
+function dirNombre(x) {
+  var a = x.address || {};
+  var calle = a.road || a.pedestrian || a.footway || "";
+  var num = a.house_number ? String(a.house_number).split(";")[0] : "";
+  if (calle && num) return calle + " " + num;
+  if (x.name && num) return x.name + " " + num;
+  if (calle) return calle;
+  if (x.name) return x.name;
+  return String(x.display_name || "").split(",").slice(0, 2).join(",").trim();
+}
+function dirDetalle(x) {
+  var a = x.address || {};
+  var zona = a.suburb || a.neighbourhood || a.quarter || "";
+  var lugar = a.state === "Ciudad Autónoma de Buenos Aires" ? "Ciudad de Buenos Aires" : (a.city || a.town || a.state_district || a.county || "");
+  lugar = lugar.replace(/^Partido de /, "");
+  var partes = [];
+  if (zona && zona !== lugar) partes.push(zona);
+  if (lugar) partes.push(lugar);
+  return partes.join(", ") || "Dirección";
+}
+function programarBusquedaDireccion() {
+  var q = $("destSearch") ? $("destSearch").value.trim() : "";
+  if (dirBusca.timer) { clearTimeout(dirBusca.timer); dirBusca.timer = null; }
+  if (q.length < 3) { dirBusca.q = ""; dirBusca.items = []; dirBusca.estado = ""; dirBusca.seq++; return; }
+  if (dirBusca.q === q && dirBusca.estado !== "") return;
+  dirBusca.q = q; dirBusca.items = []; dirBusca.estado = "espera";
+  dirBusca.timer = setTimeout(function () { dirBusca.timer = null; buscarDireccion(q); }, 700);
+}
+function buscarDireccion(q) {
+  var seq = ++dirBusca.seq;
+  if (dirBusca.cache[q]) { dirBusca.q = q; dirBusca.items = dirBusca.cache[q]; dirBusca.estado = dirBusca.items.length ? "ok" : "nada"; renderDestResults(); return; }
+  dirBusca.estado = "buscando"; renderDestResults();
+  var url = "https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&countrycodes=ar&bounded=1&viewbox=" +
+    DIR_BOX.o + "," + DIR_BOX.n + "," + DIR_BOX.e + "," + DIR_BOX.s + "&q=" + encodeURIComponent(q);
+  fetch(url, { headers: { "Accept-Language": "es" } }).then(function (r) { return r.json(); }).then(function (arr) {
+    var vistos = {}, items = [];
+    (Array.isArray(arr) ? arr : []).forEach(function (x) {
+      var lat = Number(x.lat), lng = Number(x.lon);
+      if (!isFinite(lat) || !isFinite(lng)) return;
+      if (lat > DIR_BOX.n || lat < DIR_BOX.s || lng < DIR_BOX.o || lng > DIR_BOX.e) return;
+      var nombre = dirNombre(x), detalle = dirDetalle(x), k = (nombre + "|" + detalle).toLowerCase();
+      if (vistos[k]) return;
+      vistos[k] = true;
+      items.push({ nombre: nombre, detalle: detalle, lat: lat, lng: lng });
+    });
+    dirBusca.cache[q] = items;
+    if (seq !== dirBusca.seq) return;
+    var actual = $("destSearch") ? $("destSearch").value.trim() : "";
+    if (actual !== q) return;
+    dirBusca.q = q; dirBusca.items = items; dirBusca.estado = items.length ? "ok" : "nada";
+    if ($("destResults") && !$("destResults").hidden) renderDestResults();
+  }).catch(function () {
+    if (seq !== dirBusca.seq) return;
+    dirBusca.estado = "error"; dirBusca.items = [];
+    if ($("destResults") && !$("destResults").hidden) renderDestResults();
+  });
 }
 function openDestinoModo(kind, id) {
   var nombre = "", lat, lng, saveId = id;
@@ -382,6 +453,10 @@ function openDestinoModo(kind, id) {
     var st = storeById(id);
     if (!st) return;
     nombre = st.nombre; lat = st.lat; lng = st.lng; saveId = "store-" + st.id;
+  } else if (kind === "dir") {
+    var dr = dirBusca.items[Number(id)];
+    if (!dr) return;
+    nombre = dr.nombre; lat = dr.lat; lng = dr.lng; saveId = "dir-" + lat.toFixed(6) + "-" + lng.toFixed(6);
   } else {
     var d = loadDestinos().filter(function (x) { return x.id === id; })[0];
     if (!d) return;
@@ -393,6 +468,7 @@ function openDestinoModo(kind, id) {
     "<button class='big' data-act='destMode' data-modo='solo'>Ir solamente a destino</button>" +
     "<button class='big quiet' data-act='destMode' data-modo='comprando'>Ir a destino comprando</button>" +
     (kind === "store" ? "<button class='big quiet' data-act='destKeep'>Dejar fijo este destino</button>" : "") +
+    (kind === "dir" ? "<button class='big quiet' data-act='destSaveDir'>Guardar como destino con nombre</button>" : "") +
     "<button class='big quiet' data-act='visitNo'>Cancelar</button></div>";
   sheet.hidden = false;
   if ($("destResults")) $("destResults").hidden = true;
@@ -521,6 +597,7 @@ function drawMap(fit) {
     if (!solo && cache.route[0]) frame.push([cache.route[0].lat, cache.route[0].lng]);
     if (solo) frame.push([solo.lat, solo.lng]);
     else if (!cache.route[0] && destNow) frame.push([destNow.lat, destNow.lng]);
+    if (destNow && destNow.modo === "marcado") frame.push([destNow.lat, destNow.lng]);
     if (frame.length >= 2) map.fitBounds(frame, { padding: [48, 48], maxZoom: 18, animate: false });
     else if (frame.length === 1) map.setView(frame[0], 18);
   }
@@ -1991,7 +2068,6 @@ function renderTimon() {
   h += "<textarea id='timonTexto' placeholder='Escribile a Timón' rows='1'></textarea>";
   h += "<button type='button' class='chatSend' data-act='timonSend' aria-label='Enviar a Timón'>Enviar</button>";
   h += "</div>";
-  h += "<input id='timonFile' type='file' accept='image/*' hidden>";
   if (!B.codigo) h += "<div class='card warn'><p>Para que me llegue, poné el código de acceso. Es el mismo del buscador y queda en este celu.</p><input id='timonCodigo' type='password' autocomplete='off'><button class='big quiet' data-act='timonCode'>Guardar código</button></div>";
   if (ui.timonMsg) h += "<p class='muted'>" + esc(ui.timonMsg) + "</p>";
   return h;
@@ -2053,6 +2129,30 @@ function timonEnviar() {
       render();
     }).catch(function () { ui.timonMsg = "Sin conexión. Probá de nuevo."; render(); });
 }
+// Desplegable (<select>) que el usuario está usando: desde que lo toca o lo enfoca hasta que sale.
+var selUso = null;
+function selectEnUso(cont) {
+  var a = document.activeElement;
+  if (a && a.tagName === "SELECT" && cont.contains(a)) return true;
+  if (selUso && selUso.isConnected && cont.contains(selUso)) return true;
+  return false;
+}
+function selUsoSoltar() {
+  selUso = null;
+  if (ui.gastosPendiente) { ui.gastosPendiente = false; setTimeout(function () { render(); }, 0); }
+}
+document.addEventListener("pointerdown", function (e) {
+  var t = e.target;
+  var sel = t && t.closest ? t.closest("select") : null;
+  if (sel) { selUso = sel; return; }
+  if (selUso && selUso !== document.activeElement) selUsoSoltar();
+}, true);
+document.addEventListener("focusin", function (e) { if (e.target && e.target.tagName === "SELECT") selUso = e.target; });
+document.addEventListener("focusout", function (e) {
+  if (!e.target || e.target.tagName !== "SELECT") return;
+  if (selUso === e.target) selUso = null;
+  if (ui.gastosPendiente) { ui.gastosPendiente = false; setTimeout(function () { render(); }, 0); }
+});
 function render(forceGastos) {
   paintGpsNote();
   updateTop();
@@ -2061,7 +2161,11 @@ function render(forceGastos) {
   $("tab-ahora").innerHTML = "";
   var looseSel = $("looseStore") ? $("looseStore").value : "";
   var gastos = $("tab-gastos"), active = document.activeElement;
-  if (forceGastos || ui.tab !== "gastos" || ui.local === null || !active || active.tagName !== "INPUT" || !gastos.contains(active)) {
+  // Si hay un desplegable de Gastos en uso, no se redibuja: el GPS redibuja seguido y cerraba la lista.
+  if (selectEnUso(gastos)) {
+    ui.gastosPendiente = true;
+  } else if (forceGastos || ui.tab !== "gastos" || ui.local === null || !active || active.tagName !== "INPUT" || !gastos.contains(active)) {
+    ui.gastosPendiente = false;
     gastos.innerHTML = ui.tab === "gastos" ? renderGastos() : "";
   }
   if (looseSel && $("looseStore")) $("looseStore").value = looseSel;
@@ -2087,6 +2191,7 @@ function render(forceGastos) {
   if (ui.tab === "gastos" && ui.local === null) refreshPhones();
 }
 function showTab() {
+  selUso = null; ui.gastosPendiente = false;
   closeMark();
   var enteringMap = ui.tab === "ahora" && !document.body.classList.contains("soloMapa");
   applyMapLayout();
@@ -2203,6 +2308,31 @@ document.addEventListener("click", function (e) {
       $("sheet").innerHTML = "<div class='box' role='dialog' aria-modal='true' aria-label='Guardar destino'><h2 style='margin:0 0 8px'>Guardar destino</h2><label class='f'>Nombre<input id='destName' type='text' placeholder='Viajante'></label><button class='big' data-act='destSaveOk'>Guardar y dejar fijo</button><button class='big quiet' data-act='visitNo'>Cancelar</button></div>";
       $("sheet").hidden = false;
       if ($("destResults")) $("destResults").hidden = true;
+      break;
+    }
+    case "destSaveDir": {
+      var pkd = ui.destPick;
+      if (!pkd || pkd.kind !== "dir") break;
+      $("sheet").innerHTML = "<div class='box' role='dialog' aria-modal='true' aria-label='Guardar destino'><h2 style='margin:0 0 8px'>Guardar destino</h2><p style='margin:0 0 6px'>" + esc(pkd.nombre) + "</p><label class='f'>Nombre<input id='destName' type='text' placeholder='Viajante'></label><button class='big' data-act='destSaveDirOk'>Guardar y dejar marcado</button><button class='big quiet' data-act='visitNo'>Cancelar</button></div>";
+      $("sheet").hidden = false;
+      break;
+    }
+    case "destSaveDirOk": {
+      var pkd2 = ui.destPick;
+      if (!pkd2 || pkd2.kind !== "dir") break;
+      var nomd = $("destName") ? $("destName").value.trim() : "";
+      if (!nomd) nomd = "Viajante";
+      var nidd = "d" + Date.now();
+      var lstd = loadDestinos();
+      lstd.push({ id: nidd, nombre: nomd, lat: pkd2.lat, lng: pkd2.lng, direccion: pkd2.nombre });
+      saveDestinos(lstd);
+      // Queda marcado en el mapa; no cambia el recorrido hasta elegir cómo ir.
+      saveDestinoActivo({ id: nidd, modo: "marcado" });
+      $("sheet").hidden = true;
+      if ($("destSearch")) { $("destSearch").value = ""; $("destSearch").blur(); }
+      if ($("destResults")) $("destResults").hidden = true;
+      ui.msg = "Guardé " + nomd + " en " + pkd2.nombre + ".";
+      recompute(true); drawMap(false); render(); paintDestBar();
       break;
     }
     case "destSaveOk": {
@@ -2383,6 +2513,7 @@ document.addEventListener("change", function (e) {
 $("centerBtn").addEventListener("click", function () { ui.follow = true; $("centerBtn").hidden = true; updateMeMarker(); });
 document.addEventListener("focusin", function (e) { if (e.target && e.target.id === "destSearch") renderDestResults(); });
 document.addEventListener("input", function (e) { if (e.target && e.target.id === "destSearch") renderDestResults(); });
+document.addEventListener("input", function (e) { if (e.target && e.target.id === "destSearch") programarBusquedaDireccion(); });
 
 
 // ---------- arranque ----------
