@@ -470,7 +470,12 @@ function destinoActivo() {
   if (!a || !a.id) return null;
   var d = loadDestinos().filter(function (x) { return x.id === a.id; })[0];
   if (!d) return null;
-  return { id: d.id, nombre: d.nombre, lat: d.lat, lng: d.lng, modo: a.modo === "solo" ? "solo" : a.modo === "marcado" ? "marcado" : "comprando" };
+  var lat = d.lat, lng = d.lng;
+  var locales = (typeof stores === "function") ? stores() : [];
+  for (var i = 0; i < locales.length; i++) {
+    if (tienePunto(locales[i]) && destinoEsDelLocal(d, locales[i])) { lat = locales[i].lat; lng = locales[i].lng; break; }
+  }
+  return { id: d.id, nombre: d.nombre, lat: lat, lng: lng, modo: a.modo === "solo" ? "solo" : a.modo === "marcado" ? "marcado" : "comprando" };
 }
 function soloDestino() {
   var d = destinoActivo();
@@ -1607,15 +1612,25 @@ function puntoDeLaDireccion(dir) {
   if (!calle) return Promise.resolve(null);
   return buscarPunto(calle);
 }
+function mismoTexto(a, b) {
+  return String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase() && String(a || "").trim() !== "";
+}
+function destinoEsDelLocal(d, st) {
+  if (!d || !st || d.id === "parking") return false;
+  if (d.id === st.id || d.id === "store-" + st.id) return true;
+  if (mismoTexto(d.nombre, st.nombre)) return true;
+  var calleSt = calleYNumero(st.direccion);
+  var calleD = calleYNumero(d.direccion);
+  return !!(calleSt && calleD && mismoTexto(calleSt, calleD));
+}
 function sincronizarDestinoConLocal(st) {
   if (!st || !tienePunto(st)) return;
-  var ids = [st.id, "store-" + st.id];
   var list = loadDestinos();
   var cambio = false;
   list.forEach(function (d) {
-    if (ids.indexOf(d.id) < 0) return;
-    if (d.lat !== st.lat || d.lng !== st.lng || d.nombre !== st.nombre) {
-      d.lat = st.lat; d.lng = st.lng; d.nombre = st.nombre; cambio = true;
+    if (!destinoEsDelLocal(d, st)) return;
+    if (d.lat !== st.lat || d.lng !== st.lng) {
+      d.lat = st.lat; d.lng = st.lng; cambio = true;
     }
   });
   if (cambio) saveDestinos(list);
