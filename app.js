@@ -1752,13 +1752,44 @@ function storeLinks(s) {
   if (s.links && s.links.length) return s.links;
   return resultLinks({ web: s.web, link: s.link, instagram: s.instagram, whatsapp: s.whatsapp, catalogo: s.catalogo, avellaneda: s.avellaneda, nota: s.nota, vende: Array.isArray(s.vende) ? s.vende.join(" ") : s.vende });
 }
+// Ficha en la lista de Juanma: categorías por las que sumó el proveedor, y permite sumar o sacar.
+var fichaCatsAviso = "";
+function fichaCatsHtml(s) {
+  var actuales = (s.vende || []).filter(function (c) { return c; });
+  var cats = allRubros().slice();
+  actuales.forEach(function (c) { if (cats.indexOf(c) < 0) cats.push(c); });
+  var h = "<p><b>Lo sumaste por:</b> " + (actuales.length ? esc(nombresCats(actuales).join(", ")) : "<span class='muted'>sin categorías</span>") + "</p>" +
+    "<p class='muted'>Tocá una categoría para sumarla o sacarla.</p><div class='bcats'>";
+  cats.forEach(function (c) {
+    var on = actuales.indexOf(c) >= 0;
+    h += "<button type='button' class='small" + (on ? " selon" : "") + "' data-act='fichaCat' data-id='" + esc(s.id) + "' data-c='" + esc(c) + "'>" + (on ? "✓ " : "") + esc(nombreCat(c)) + "</button>";
+  });
+  h += "</div>";
+  if (fichaCatsAviso) h += "<p class='muted'>" + esc(fichaCatsAviso) + "</p>";
+  return h;
+}
+function toggleFichaCat(id, cat) {
+  var s = storeById(id); if (!s || listaMeli() || !cat) return;
+  var actuales = (s.vende || []).filter(function (c) { return c; });
+  var i = actuales.indexOf(cat);
+  if (i >= 0) {
+    if (actuales.length === 1) { fichaCatsAviso = "Dejá al menos una categoría."; openStoreDetail(id); return; }
+    actuales.splice(i, 1);
+  } else actuales.push(cat);
+  fichaCatsAviso = "";
+  guardarCatsLocal(s, actuales);
+  refresh(); drawMap(false);
+  openStoreDetail(id);
+}
 function openStoreDetail(id) {
   var s = storeById(id); if (!s) return;
   var links = storeLinks(s);
   var sheet = $("sheet");
   sheet.innerHTML = "<div class='box' role='dialog' aria-modal='true' aria-label='" + esc(s.nombre) + "'><h2 style='margin:0 0 8px'>" + esc(s.nombre) + "</h2>" +
     (s.direccion ? "<p>" + esc(s.direccion) + "</p>" : "") +
-    ((s.vende || []).length && !(listaMeli() && !marcadoVende(s)) ? "<p>Vende: " + esc(nombresCats(s.vende || []).join(", ")) + "</p>" : "") +
+    (listaMeli()
+      ? ((s.vende || []).length && marcadoVende(s) ? "<p>Vende: " + esc(nombresCats(s.vende || []).join(", ")) + "</p>" : "")
+      : fichaCatsHtml(s)) +
     vendeEditorHtml(s) +
     (s.nota ? "<p class='muted'>" + esc(s.nota) + "</p>" : "") +
     (links.length ? linksHtml(links) : "<p class='muted'>Este local no tiene links guardados.</p>") +
@@ -2854,8 +2885,9 @@ document.addEventListener("click", function (e) {
       break;
     }
     case "meliVende": toggleMeliVende(id, el.getAttribute("data-c")); break;
+    case "fichaCat": toggleFichaCat(id, el.getAttribute("data-c")); break;
     case "otrosGasto": rememberLocal(OTROS_GASTO); save(); showLocal(OTROS_GASTO); break;
-    case "visitNo": $("sheet").hidden = true; break;
+    case "visitNo": fichaCatsAviso = ""; $("sheet").hidden = true; break;
     case "retiro": openRetiroConfirm(id || ui.local); break;
     case "retiroOk": {
       var rid = id || ui.local;
