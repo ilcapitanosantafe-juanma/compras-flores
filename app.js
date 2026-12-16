@@ -640,6 +640,11 @@ function openDestinoModo(kind, id) {
     var d = loadDestinos().filter(function (x) { return x.id === id; })[0];
     if (!d) return;
     nombre = d.nombre; lat = d.lat; lng = d.lng;
+    var sid = String(id || "");
+    var stGuardado = storeById(sid.indexOf("store-") === 0 ? sid.slice(6) : sid);
+    if (stGuardado && tienePunto(stGuardado)) {
+      nombre = stGuardado.nombre; lat = stGuardado.lat; lng = stGuardado.lng;
+    }
   }
   ui.destPick = { id: saveId, nombre: nombre, lat: lat, lng: lng, kind: kind };
   var sheet = $("sheet");
@@ -656,8 +661,12 @@ function activarDestino(modo) {
   var p = ui.destPick;
   if (!p) return;
   var list = loadDestinos();
-  if (!list.some(function (d) { return d.id === p.id; })) {
+  var ya = list.filter(function (d) { return d.id === p.id; })[0];
+  if (!ya) {
     list.push({ id: p.id, nombre: p.nombre, lat: p.lat, lng: p.lng, direccion: "" });
+    saveDestinos(list);
+  } else if (ya.lat !== p.lat || ya.lng !== p.lng || ya.nombre !== p.nombre) {
+    ya.lat = p.lat; ya.lng = p.lng; ya.nombre = p.nombre;
     saveDestinos(list);
   }
   saveDestinoActivo({ id: p.id, modo: modo });
@@ -1581,6 +1590,64 @@ function buscarPunto(q) {
       return p;
     });
 }
+function calleYNumero(dir) {
+  var t = String(dir || "");
+  var re = /([A-Za-zÁÉÍÓÚÜÑáéíóúüñ.]+(?:\s+[A-Za-zÁÉÍÓÚÜÑáéíóúüñ.]+){0,4})\s+(\d{2,5})\b/g;
+  var m;
+  while ((m = re.exec(t))) {
+    var street = m[1].trim();
+    var lastWord = street.split(/\s+/).pop().toLowerCase().replace(/\./g, "");
+    if (/^(local|piso|locales)$/.test(lastWord)) continue;
+    return street + " " + m[2];
+  }
+  return "";
+}
+function puntoDeLaDireccion(dir) {
+  var calle = calleYNumero(dir);
+  if (!calle) return Promise.resolve(null);
+  return buscarPunto(calle);
+}
+function sincronizarDestinoConLocal(st) {
+  if (!st || !tienePunto(st)) return;
+  var ids = [st.id, "store-" + st.id];
+  var list = loadDestinos();
+  var cambio = false;
+  list.forEach(function (d) {
+    if (ids.indexOf(d.id) < 0) return;
+    if (d.lat !== st.lat || d.lng !== st.lng || d.nombre !== st.nombre) {
+      d.lat = st.lat; d.lng = st.lng; d.nombre = st.nombre; cambio = true;
+    }
+  });
+  if (cambio) saveDestinos(list);
+}
+function corregirPuntosDeLocalesSumados() {
+  var extras = loadExtra();
+  var pendientes = extras.filter(function (s) { return s && s.direccion && calleYNumero(s.direccion); });
+  if (!pendientes.length) return Promise.resolve(false);
+  var cambio = false;
+  var cadena = Promise.resolve();
+  pendientes.forEach(function (s) {
+    cadena = cadena.then(function () {
+      return puntoDeLaDireccion(s.direccion).then(function (p) {
+        if (!p) return;
+        var lejos = !tienePunto(s) || euclid(s, p) > 80;
+        if (lejos) {
+          s.lat = p.lat; s.lng = p.lng; cambio = true;
+          var vivo = storeById(s.id);
+          if (vivo) { vivo.lat = p.lat; vivo.lng = p.lng; }
+        }
+        var actual = storeById(s.id) || s;
+        var antes = JSON.stringify(loadDestinos());
+        sincronizarDestinoConLocal(actual);
+        if (JSON.stringify(loadDestinos()) !== antes) cambio = true;
+      }, function () {});
+    });
+  });
+  return cadena.then(function () {
+    if (cambio) saveExtra(extras);
+    return cambio;
+  });
+}
 function addResultToRoute(jobId, i) {
   var job = B.jobs.filter(function (j) { return j.id === jobId; })[0]; if (!job) return;
   var r = job.resultados[i]; if (!r) return;
@@ -1605,18 +1672,30 @@ function addResultToRoute(jobId, i) {
     B.msg = sinMapa ? ("Sumé " + r.nombre + " a la lista. No lo pude ubicar en el mapa.") : ("Sumé " + r.nombre + " al recorrido (" + bCatText(cats) + ").");
     refresh(); drawMap(false);
   }
-  if (isFinite(r.lat) && isFinite(r.lng) && r.lat !== null && r.lng !== null) { put(Number(r.lat), Number(r.lng)); return; }
-  if (!r.direccion) { put(null, null, true); return; }
-  B.msg = "Buscando la dirección en el mapa…"; render();
-  buscarPunto(r.direccion).then(function (p) {
-    if (p) { put(p.lat, p.lng); return; }
-    var corta = direccionCorta(r.direccion);
-    if (!corta || corta === String(r.direccion).trim()) { put(null, null, true); return; }
-    return buscarPunto(corta).then(function (p2) {
-      if (p2) put(p2.lat, p2.lng);
-      else put(null, null, true);
-    });
-  }, function () { put(null, null, true); });
+  function usarPuntoDelResultado() {
+    if (isFinite(r.lat) && isFinite(r.lng) && r.lat !== null && r.lng !== null) { put(Number(r.lat), Number(r.lng)); return; }
+    if (!r.direccion) { put(null, null, true); return; }
+    B.msg = "Buscando la dirección en el mapa…"; render();
+    buscarPunto(r.direccion).then(function (p) {
+      if (p) { put(p.lat, p.lng); return; }
+      var corta = direccionCorta(r.direccion);
+      if (!corta || corta === String(r.direccion).trim()) { put(null, null, true); return; }
+      return buscarPunto(corta).then(function (p2) {
+        if (p2) put(p2.lat, p2.lng);
+        else put(null, null, true);
+      });
+    }, function () { put(null, null, true); });
+  }
+  var calle = calleYNumero(r.direccion);
+  if (calle) {
+    B.msg = "Buscando la dirección en el mapa…"; render();
+    puntoDeLaDireccion(r.direccion).then(function (p) {
+      if (p) { put(p.lat, p.lng); return; }
+      usarPuntoDelResultado();
+    }, function () { usarPuntoDelResultado(); });
+    return;
+  }
+  usarPuntoDelResultado();
 }
 function deleteStore(id) {
   var s = storeById(id);
@@ -1804,8 +1883,13 @@ function toggleFichaCat(id, cat) {
   refresh(); drawMap(false);
   openStoreDetail(id);
 }
+var fichaAbierta = false;
 function openStoreDetail(id) {
   var s = storeById(id); if (!s) return;
+  if (!fichaAbierta) {
+    fichaAbierta = true;
+    if (!(history.state && history.state.ficha)) history.pushState({ ficha: true }, "");
+  }
   var links = storeLinks(s);
   var sheet = $("sheet");
   sheet.innerHTML = "<div class='box' role='dialog' aria-modal='true' aria-label='" + esc(s.nombre) + "'><h2 style='margin:0 0 8px'>" + esc(s.nombre) + "</h2>" +
@@ -2399,6 +2483,12 @@ function showLocal(id) {
 })();
 
 window.addEventListener("popstate", function () {
+  if (fichaAbierta) {
+    fichaAbierta = false;
+    fichaCatsAviso = "";
+    $("sheet").hidden = true;
+    return;
+  }
   if (cerrarRenombrar()) { if (ui.local !== null) pushLocal(); return; }
   if (cerrarNuevaCat()) { if (ui.local !== null) pushLocal(); return; }
   if (R.mark) { closeMark(); if (ui.local !== null) pushLocal(); return; }
@@ -2967,7 +3057,12 @@ document.addEventListener("click", function (e) {
     case "otroGastoNuevo": ui.gastoNuevo = { storeId: "", amount: 0, aviso: "" }; ui.msg = ""; render(true); $("panel").scrollTop = 0; break;
     case "gastoNuevoCancelar": ui.gastoNuevo = null; render(true); break;
     case "gastoNuevoOk": confirmarNuevoGasto(); break;
-    case "visitNo": fichaCatsAviso = ""; $("sheet").hidden = true; break;
+    case "visitNo":
+      fichaCatsAviso = "";
+      $("sheet").hidden = true;
+      if (fichaAbierta && history.state && history.state.ficha) history.back();
+      else fichaAbierta = false;
+      break;
     case "retiro": openRetiroConfirm(id || ui.local); break;
     case "retiroOk": {
       var rid = id || ui.local;
@@ -3060,6 +3155,10 @@ function boot() {
     }
     mergeExtra(); applyVendeMap(); dropHidden(); buildGraph();
     initMap(); recompute(true); drawMap(true); showTab();
+    corregirPuntosDeLocalesSumados().then(function (cambio) {
+      if (!cambio) return;
+      recompute(true); drawMap(false); render(); paintDestBar();
+    });
     var btnTimon = document.querySelector('#tabs button[data-tab="timon"]');
     if (btnTimon) btnTimon.hidden = true;
     if (ui.tab === "timon") ui.tab = "locales";
