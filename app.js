@@ -215,7 +215,9 @@ function toggleMeliVende(id, cat) {
 function lookingFor(s) { var m = missing(); return vendeParaRuta(s).filter(function (c) { return m.indexOf(c) >= 0; }); }
 function spentBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.amount; }, 0); }
 function unitsBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.qty; }, 0); }
+var OTROS_GASTO = "otros-gastos";
 function localName(id) {
+  if (id === OTROS_GASTO) return "Otros";
   var s = storeById(id) || S.gastosLocal[id];
   return s ? s.nombre : (id || "Sin local");
 }
@@ -1655,13 +1657,14 @@ function renderGastos() {
   if (rest > 0) h += bar("Sin categoría", rest);
   if (!total) h += "<p class='muted'>Elegí un local, cargá una foto y entrá al local para anotar los montos.</p>";
   h += "</div>" + msg + "<div class='card'><h2>Cargar fotos</h2><label class='f' for='looseStore'>Local</label>" +
-    "<select id='looseStore'><option value=''>Elegí el local</option>" + stores().map(function (s) { return "<option value='" + esc(s.id) + "'>" + esc(s.nombre) + "</option>"; }).join("") + "</select>" +
+    "<select id='looseStore'><option value=''>Elegí el local</option>" + stores().map(function (s) { return "<option value='" + esc(s.id) + "'>" + esc(s.nombre) + "</option>"; }).join("") + "<option value='" + OTROS_GASTO + "'>Otros</option></select>" +
+    "<button type='button' class='big quiet' data-act='otrosGasto'>Anotar un gasto en Otros</button>" +
     remBtns("loose") + "<p class='muted'>Las fotos de modelos o del remito quedan solo en este celu.</p></div>";
   var ids = expenseIds(true);
   h += "<div class='card'><h2>Locales</h2>" + (ids.length ? "" : "<p class='muted'>Acá van a quedar los locales donde cargues fotos.</p>");
   ids.forEach(function (id) {
     h += "<div class='gBlock'><button class='row gLocal' data-act='local' data-id='" + esc(id) + "'><b>" + esc(localName(id)) + "</b><span>›</span></button>" +
-      "<div class='pair gActs'>" + waBtnHtml(id) + retiroBtnHtml(id, "lista") + "</div></div>";
+      (id === OTROS_GASTO ? "" : "<div class='pair gActs'>" + waBtnHtml(id) + retiroBtnHtml(id, "lista") + "</div>") + "</div>";
   });
   h += "</div>";
   if (total) h += "<button class='big' data-act='copy'>Copiar resumen</button>";
@@ -1851,8 +1854,7 @@ function renderLocal(id, msg) {
     "<p class='muted' id='receiptCheck'>" + receiptCheck(a) + "</p>" +
     "<div id='itemList'>" + itemsHtml(id) + "</div>" +
     "<button class='big quiet' data-act='itemAdd'>＋ Agregar ítem</button>" +
-    retiroBtnHtml(id, "dentro") +
-    phoneBoxHtml(id) +
+    (id === OTROS_GASTO ? "" : retiroBtnHtml(id, "dentro") + phoneBoxHtml(id)) +
     "<p id='gError' role='alert'></p></div>";
   return h;
 }
@@ -2532,6 +2534,7 @@ document.addEventListener("click", function (e) {
       break;
     }
     case "meliVende": toggleMeliVende(id, el.getAttribute("data-c")); break;
+    case "otrosGasto": rememberLocal(OTROS_GASTO); save(); showLocal(OTROS_GASTO); break;
     case "visitNo": $("sheet").hidden = true; break;
     case "retiro": openRetiroConfirm(id || ui.local); break;
     case "retiroOk": {
