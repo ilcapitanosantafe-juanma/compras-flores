@@ -674,7 +674,7 @@ function onPosErr(err) {
   if (err.code === 1) ui.gpsErr = "Falta el permiso de ubicación. Permití la ubicación para este sitio y recargá la página.";
   else if (err.code === 3) ui.gpsErr = "La ubicación tarda en llegar. Salí a un lugar abierto y esperá unos segundos.";
   else ui.gpsErr = "No se pudo leer la ubicación. Probá de nuevo o elegí abajo en qué local estás.";
-  render();
+  render(false, true);
 }
 function onOri(ev) {
   var h = null;
@@ -701,7 +701,12 @@ function checkArrival() {
   if (best) {
     ui.arrived = best.id;
     if (ui.notified !== best.id) {
-      ui.notified = best.id; ui.focusId = best.id; ui.tab = "ahora"; showTab();
+      ui.notified = best.id; ui.focusId = best.id;
+      // La llegada puede coincidir con una edición o un gesto en otra pestaña.
+      var ocupado = document.querySelector("input:focus, textarea:focus, select:focus, .swipe.open") ||
+        selUso || ui.prioDrag || ui.deslizando || !$("sheet").hidden ||
+        ($("timonTexto") && ($("timonTexto").value || ui.timonImg));
+      if (!ocupado) { ui.tab = "ahora"; showTab(); }
       try { if (navigator.vibrate) navigator.vibrate([250, 120, 250]); } catch (e) {}
     }
   } else if (ui.arrived) {
@@ -2153,7 +2158,7 @@ document.addEventListener("focusout", function (e) {
   if (selUso === e.target) selUso = null;
   if (ui.gastosPendiente) { ui.gastosPendiente = false; setTimeout(function () { render(); }, 0); }
 });
-function render(forceGastos) {
+function render(forceGastos, fromGps) {
   paintGpsNote();
   updateTop();
   var scroll = $("panel").scrollTop;
@@ -2169,7 +2174,7 @@ function render(forceGastos) {
     gastos.innerHTML = ui.tab === "gastos" ? renderGastos() : "";
   }
   if (looseSel && $("looseStore")) $("looseStore").value = looseSel;
-  if (!ui.prioDrag) $("tab-locales").innerHTML = ui.tab === "locales" ? renderLocales() : "";
+  if (!ui.prioDrag && !(fromGps && (ui.deslizando || document.querySelector(".swipe.open")))) $("tab-locales").innerHTML = ui.tab === "locales" ? renderLocales() : "";
   // Mientras escribe en el buscador no se redibuja (no cerrar el teclado); se actualiza al salir del campo.
   var act = document.activeElement, typing = ui.tab === "buscar" && act && /^b(Nota|Codigo)$/.test(act.id || "");
   if (ui.tab === "buscar") bReadInputs();
@@ -2208,7 +2213,7 @@ function refresh(fromGps) {
   var changed = recompute(false);
   if (fromGps) { checkArrival(); updateMeMarker(); }
   if (changed || !fromGps) drawMap(false); else drawMap(false);
-  render();
+  render(false, fromGps);
   fitFar();
   void lastDraw;
 }
@@ -2232,6 +2237,7 @@ function refresh(fromGps) {
       return;
     }
     var box = front.closest(".swipe");
+    ui.deslizando = true;
     sw = { box: box, front: front, id: e.pointerId, x: e.clientX, y: e.clientY, dx: box.classList.contains("open") ? -REVEAL : 0, moved: false, open: box.classList.contains("open"), horiz: false };
   });
   document.addEventListener("pointermove", function (e) {
@@ -2239,7 +2245,7 @@ function refresh(fromGps) {
     var dx = e.clientX - sw.x, dy = e.clientY - sw.y;
     if (!sw.horiz) {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      if (Math.abs(dy) > Math.abs(dx)) { sw = null; return; }
+      if (Math.abs(dy) > Math.abs(dx)) { ui.deslizando = false; sw = null; return; }
       sw.horiz = true;
       sw.moved = true;
       closeAll(sw.box);
@@ -2253,6 +2259,7 @@ function refresh(fromGps) {
   }, { passive: false });
   function endSwipe(e) {
     if (!sw || (e && e.pointerId != null && e.pointerId !== sw.id)) return;
+    ui.deslizando = false;
     var cur = sw;
     sw = null;
     cur.front.style.transition = "";
