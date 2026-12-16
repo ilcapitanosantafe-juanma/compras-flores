@@ -1987,8 +1987,8 @@ function renderTimon() {
   h += "</div>";
   if (ui.timonImg) h += "<div class='chatPreview'><img class='chatImg' src='" + ui.timonImg + "' alt='Captura elegida'><button type='button' class='small' data-act='timonDropImg'>Sacar captura</button></div>";
   h += "<textarea id='timonTexto' placeholder='Escribile a Timón'></textarea>";
-  h += "<button class='big quiet' data-act='timonPick'>Mandar captura</button>";
   h += "<button class='big' data-act='timonSend'>Enviar a Timón</button>";
+  h += "<button class='big quiet' data-act='timonPick'>Mandar captura</button>";
   h += "<input id='timonFile' type='file' accept='image/*' hidden>";
   if (!B.codigo) h += "<div class='card warn'><p>Para que me llegue, poné el código de acceso. Es el mismo del buscador y queda en este celu.</p><input id='timonCodigo' type='password' autocomplete='off'><button class='big quiet' data-act='timonCode'>Guardar código</button></div>";
   if (ui.timonMsg) h += "<p class='muted'>" + esc(ui.timonMsg) + "</p>";
@@ -2044,10 +2044,15 @@ function render(forceGastos) {
   if (!typing) $("tab-buscar").innerHTML = ui.tab === "buscar" ? renderBuscar() : "";
   var typingT = ui.tab === "timon" && document.activeElement && document.activeElement.id === "timonTexto";
   var timonKeep = $("timonTexto") ? $("timonTexto").value : "";
+  var timonSameImg = (ui.timonShownImg || "") === (ui.timonImg || "");
   if ($("tab-timon")) {
-    $("tab-timon").innerHTML = ui.tab === "timon" ? renderTimon() : "";
-    if ($("timonTexto") && timonKeep && !$("timonTexto").value) $("timonTexto").value = timonKeep;
-    if (typingT && $("timonTexto")) $("timonTexto").focus();
+    // Si está escribiendo, no redibujar: el GPS redibuja seguido y volvía a abrir el teclado.
+    if (!(typingT && timonSameImg && $("timonTexto"))) {
+      $("tab-timon").innerHTML = ui.tab === "timon" ? renderTimon() : "";
+      if ($("timonTexto") && timonKeep && !$("timonTexto").value) $("timonTexto").value = timonKeep;
+      if (typingT && $("timonTexto")) $("timonTexto").focus();
+      ui.timonShownImg = ui.timonImg || "";
+    }
   }
   $("panel").scrollTop = scroll;
   var ms = $("manualSel"); if (ms) ms.addEventListener("change", function () { if (ms.value) setManual(ms.value); });
@@ -2373,3 +2378,14 @@ function boot() {
 }
 boot();
 })();
+
+function fitVisibleHeight() {
+  if (!window.visualViewport) return;
+  var h = Math.round(window.visualViewport.height);
+  if (h > 0) document.body.style.height = h + "px";
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", fitVisibleHeight);
+  window.visualViewport.addEventListener("scroll", fitVisibleHeight);
+  fitVisibleHeight();
+}
