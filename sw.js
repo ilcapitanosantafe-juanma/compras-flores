@@ -1,5 +1,5 @@
 // Service worker: la app abre sin conexión y se actualiza sola cuando hay internet.
-const VERSION = "v50";
+const VERSION = "v51";
 const APP = "compras-flores-app-" + VERSION;
 const TILES = "compras-flores-tiles-" + VERSION;
 const MAX_TILES = 600;
@@ -32,17 +32,31 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   if (url.origin !== location.origin) return;
-  // Mismo sitio: primero la red (para tomar locales nuevos), si no hay internet lo guardado.
+  // Mismo sitio: primero la red (para tomar locales nuevos). Si la señal está floja y tarda
+  // más de 3 segundos, se usa lo guardado y la respuesta de la red actualiza para la próxima.
   e.respondWith((async () => {
     const cache = await caches.open(APP);
-    try {
-      const res = await fetch(req, { cache: "no-cache" });
+    const red = fetch(req, { cache: "no-cache" }).then((res) => {
       if (res && res.ok) cache.put(req, res.clone());
       return res;
-    } catch (err) {
+    });
+    e.waitUntil(red.catch(() => {}));
+    const guardado = async () => {
       const hit = await cache.match(req, { ignoreSearch: true });
       if (hit) return hit;
       if (req.mode === "navigate") { const idx = await cache.match("./index.html") || await cache.match("./"); if (idx) return idx; }
+      return null;
+    };
+    const lento = new Promise((ok) => setTimeout(() => ok("lento"), 3000));
+    try {
+      const r = await Promise.race([red, lento]);
+      if (r !== "lento") return r;
+      const hit = await guardado();
+      if (hit) return hit;
+      return await red;
+    } catch (err) {
+      const hit = await guardado();
+      if (hit) return hit;
       return new Response("Sin conexión", { status: 503 });
     }
   })());
