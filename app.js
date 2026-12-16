@@ -2569,7 +2569,7 @@ function boot() {
     DATA = res[0]; WALK = res[1];
     if (listaMeli() && res[2] && Array.isArray(res[2].locales)) {
       DATA.locales = res[2].locales;
-      DATA.rubros = ["Vestidos", "Tops", "Shorts y minis", "Faldas", "Conjuntos", "Shorts de gym", "Minis de gym", "Remeras", "Musculosas", "Skort", "Accesorios"];
+      DATA.rubros = ["Vestidos", "Tops", "Shorts y minis", "Faldas", "Conjuntos", "Shorts de jeans", "Minis de jeans", "Remeras", "Musculosas", "Skort", "Accesorios"];
     }
     mergeExtra(); dropHidden(); buildGraph();
     initMap(); recompute(true); drawMap(true); showTab();
