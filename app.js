@@ -1561,6 +1561,16 @@ function buscarPunto(q) {
 function addResultToRoute(jobId, i) {
   var job = B.jobs.filter(function (j) { return j.id === jobId; })[0]; if (!job) return;
   var r = job.resultados[i]; if (!r) return;
+  var yaDup = localYaEnLista(r);
+  if (yaDup) {
+    var catsYa = (B.pick && B.pick.cats && B.pick.cats.length) ? B.pick.cats.slice() : (yaDup.vende || []).slice();
+    B.pick = null;
+    guardarCatsLocal(yaDup, catsYa);
+    r.agregado = yaDup.id; bSave();
+    B.msg = "Ya está en la lista. Actualicé las categorías de " + yaDup.nombre + ".";
+    refresh(); drawMap(false);
+    return;
+  }
   var cats = (B.pick && B.pick.cats && B.pick.cats.length) ? B.pick.cats.slice() : catsForResult(r);
   rememberCats(cats);
   B.pick = null;
@@ -1616,9 +1626,50 @@ function removeExtra(id) {
   refresh();
 }
 
+function normProveedor(n) {
+  return String(n || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+function localYaEnLista(r) {
+  if (!r) return null;
+  if (r.agregado) {
+    var byId = storeById(r.agregado);
+    if (byId) return byId;
+  }
+  var nn = normProveedor(r.nombre);
+  if (!nn || !DATA || !DATA.locales) return null;
+  var hits = stores().filter(function (s) { return normProveedor(s.nombre) === nn; });
+  if (!hits.length) return null;
+  if (hits.length > 1 && r.direccion) {
+    var d = normProveedor(r.direccion);
+    var byDir = hits.filter(function (s) { return normProveedor(s.direccion) === d; });
+    if (byDir.length) return byDir[0];
+  }
+  return hits[0];
+}
+function guardarCatsLocal(s, cats) {
+  s.vende = cats.slice();
+  if (s.extra) {
+    var ex = loadExtra();
+    ex.forEach(function (e) { if (e.id === s.id) e.vende = cats.slice(); });
+    saveExtra(ex);
+  }
+  if (listaMeli()) {
+    var m = loadVendeMap();
+    m[s.id] = cats.slice();
+    saveVendeMap(m);
+  }
+  rememberCats(cats);
+}
 function pickHtml(job, r, i) {
+  var ya = localYaEnLista(r);
   var open = B.pick && B.pick.job === job.id && B.pick.i === i;
   if (!open) {
+    if (ya) {
+      var actuales = (ya.vende || []).filter(function (c) { return c; });
+      return "<p class='muted'>Ya está en la lista.</p>" +
+        (actuales.length ? "<div class='bsub'>Ahora está como: " + esc(bCatText(actuales)) + "</div>" : "") +
+        "<button class='big quiet' data-act='bAdd' data-id='" + esc(job.id) + "' data-i='" + i + "'>Agregar categorías</button>";
+    }
     return "<button class='big quiet' data-act='bAdd' data-id='" + esc(job.id) + "' data-i='" + i + "'>Sumar al recorrido</button>" +
       "<div class='bsub'>Va como: " + esc(bCatText(catsPreview(r))) + "</div>";
   }
@@ -1634,7 +1685,8 @@ function pickHtml(job, r, i) {
   } else {
     h += "<button class='small' data-act='bPickNew'>Agregar categoría</button>";
   }
-  h += "<button class='big' data-act='bPickOk' data-id='" + esc(job.id) + "' data-i='" + i + "'>Sumar con estas categorías</button>" +
+  var yaPick = localYaEnLista(r);
+  h += "<button class='big' data-act='bPickOk' data-id='" + esc(job.id) + "' data-i='" + i + "'>" + (yaPick ? "Guardar categorías" : "Sumar con estas categorías") + "</button>" +
     "<button class='big quiet' data-act='bPickNo'>Cancelar</button>";
   return h;
 }
@@ -1647,7 +1699,7 @@ function resultHtml(job, r, i) {
     (r.precio ? "<p><b>Precio:</b> " + esc(r.precio) + "</p>" : "") + (r.minimo ? "<p><b>Mínimo:</b> " + esc(r.minimo) + "</p>" : "") +
     (where ? "<p>" + esc(where) + "</p>" : "") +
     linksHtml(resultLinks(r)) +
-    (r.agregado ? "<p class='muted'>Ya está en el recorrido.</p>" : canMap ? pickHtml(job, r, i) : "") + "</div>";
+    ((r.agregado || localYaEnLista(r) || canMap) ? pickHtml(job, r, i) : "") + "</div>";
 }
 function renderBuscar() {
   var h = "<div class='card'><h2>Buscar proveedor por foto</h2><p class='muted'>Sacale una foto a la prenda (o a una foto de Instagram) y te busco mayoristas parecidos.</p>";
@@ -2711,7 +2763,9 @@ document.addEventListener("click", function (e) {
         var i = Number(el.getAttribute("data-i"));
         var r = job && job.resultados[i];
         if (!r) return;
-        B.pick = { job: id, i: i, cats: catsPreview(r).slice(), nueva: false, texto: "" };
+        var yaAdd = localYaEnLista(r);
+        var catsIni = yaAdd ? (yaAdd.vende || []).slice() : catsPreview(r).slice();
+        B.pick = { job: id, i: i, cats: catsIni, nueva: false, texto: "" };
         render();
       })();
       break;
@@ -2739,7 +2793,22 @@ document.addEventListener("click", function (e) {
       break;
     case "bPickOk":
       if (!B.pick || !B.pick.cats.length) { B.msg = "Elegí al menos una categoría."; render(); break; }
-      addResultToRoute(id, Number(el.getAttribute("data-i")));
+      (function () {
+        var job = B.jobs.filter(function (j) { return j.id === id; })[0];
+        var r = job && job.resultados[Number(el.getAttribute("data-i"))];
+        var ya = localYaEnLista(r);
+        if (ya) {
+          var cats = B.pick.cats.slice();
+          B.pick = null;
+          guardarCatsLocal(ya, cats);
+          if (r) r.agregado = ya.id;
+          bSave();
+          B.msg = "Actualicé las categorías de " + ya.nombre + ": " + bCatText(cats) + ".";
+          refresh(); drawMap(false);
+          return;
+        }
+        addResultToRoute(id, Number(el.getAttribute("data-i")));
+      })();
       break;
     case "bPickNo": B.pick = null; render(); break;
     case "bDelJob": B.jobs = B.jobs.filter(function (j) { return j.id !== id; }); bSave(); render(); break;
