@@ -172,3 +172,5 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 .chatPick,.chatSend{flex:0 0 auto;min-height:48px;border-radius:24px;border:0;font-size:16px;font-weight:700;padding:0 14px}
 .chatPick{background:#fff;color:#1f4fa3;border:2px solid #1f4fa3}
 .chatSend{background:#1f4fa3;color:#fff}
+
+.prioChip .lapiz{font-size:13px;opacity:.55;margin-left:2px}

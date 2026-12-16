@@ -140,6 +140,22 @@ function stores() { return DATA.locales; }
 function storeById(id) { for (var i = 0; i < DATA.locales.length; i++) if (DATA.locales[i].id === id) return DATA.locales[i]; return null; }
 function rubros() { var r = DATA.rubros.concat(S.catsAdded).filter(function (c) { return S.catsRemoved.indexOf(c) < 0; }); return r; }
 function allRubros() { var r = rubros(); S.purchases.forEach(function (p) { if (r.indexOf(p.cat) < 0) r.push(p.cat); }); return r; }
+// Nombre visible de una categoría: la clave interna no cambia, solo la etiqueta que se muestra.
+var NKEY = "compras-flores-nombres-v1";
+function loadNombres() { try { var o = JSON.parse(localStorage.getItem(NKEY) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } }
+function saveNombres(m) { try { localStorage.setItem(NKEY, JSON.stringify(m)); } catch (e) {} }
+function nombreCat(c) { var m = loadNombres(), n = m[c]; return typeof n === "string" && n.trim() ? n : c; }
+function nombresCats(list) { return (list || []).map(nombreCat); }
+function claveNombre(t) { return String(t || "").trim().replace(/\s+/g, " ").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+function catsConNombre() {
+  var out = [];
+  allRubros().concat(S.catsGastos || []).concat(priorityCats()).concat(["Otros"]).forEach(function (c) { if (c && out.indexOf(c) < 0) out.push(c); });
+  return out;
+}
+function nombreRepetido(nombre, salvo) {
+  var k = claveNombre(nombre);
+  return catsConNombre().some(function (c) { return c !== salvo && (claveNombre(nombreCat(c)) === k || claveNombre(c) === k); });
+}
 function stOf(id) { return S.status[id] ? S.status[id].s : "pending"; }
 function gastoHecho(id) {
   var a = localAmounts(id);
@@ -165,7 +181,7 @@ function missing() { return rubros().filter(function (c) { return !(S.catState[c
 function etiquetaVende(s) {
   var v = s.vende || [];
   if (listaMeli() && (!v.length || (v.length === 1 && v[0] === "Otros"))) return "";
-  return v.length ? " · " + esc(v.join(", ")) : "";
+  return v.length ? " · " + esc(nombresCats(v).join(", ")) : "";
 }
 function vendeParaRuta(s) {
   var v = s.vende || [];
@@ -191,7 +207,7 @@ function vendeEditorHtml(s) {
   var h = "<p><b>¿Qué vende este proveedor?</b></p><p class='muted'>Marcá lo que vende. Así la prioridad puede ordenar la lista.</p><div class='bcats'>";
   cats.forEach(function (c) {
     var on = actuales.indexOf(c) >= 0;
-    h += "<button type='button' class='small" + (on ? " selon" : "") + "' data-act='meliVende' data-id='" + esc(s.id) + "' data-c='" + esc(c) + "'>" + (on ? "✓ " : "") + esc(c) + "</button>";
+    h += "<button type='button' class='small" + (on ? " selon" : "") + "' data-act='meliVende' data-id='" + esc(s.id) + "' data-c='" + esc(c) + "'>" + (on ? "✓ " : "") + esc(nombreCat(c)) + "</button>";
   });
   return h + "</div>";
 }
@@ -314,11 +330,63 @@ function orderedStores() {
 }
 function prioHtml() {
   var cats = priorityCats();
-  var h = "<div class='card prio'><h2>Prioridad de lo que buscás</h2><p class='muted'>Arrastrá los cartelitos. El 1 va primero en la lista y en el mapa.</p><div class='prioRow' id='prioRow'>";
+  var h = "<div class='card prio'><h2>Prioridad de lo que buscás</h2><p class='muted'>Arrastrá los cartelitos. El 1 va primero en la lista y en el mapa.</p><p class='muted'>Tocá un cartelito para cambiarle el nombre.</p><div class='prioRow' id='prioRow'>";
   cats.forEach(function (c, i) {
-    h += "<button type='button' class='prioChip' data-cat='" + esc(c) + "'><span class='num'>" + (i + 1) + "</span>" + esc(c) + "</button>";
+    h += "<button type='button' class='prioChip' data-cat='" + esc(c) + "' aria-label='" + esc(nombreCat(c)) + ", cambiar nombre'><span class='num'>" + (i + 1) + "</span>" + esc(nombreCat(c)) + "<span class='lapiz' aria-hidden='true'>✎</span></button>";
   });
   return h + "</div></div>";
+}
+
+// ---------- cambiar el nombre de una categoría ----------
+var renombrar = null;
+function abrirRenombrar(c) {
+  if (!c) return;
+  renombrar = { cat: c, texto: nombreCat(c), msg: "" };
+  if (!(history.state && history.state.renombrar)) history.pushState({ renombrar: true }, "");
+  pintarRenombrar(true);
+}
+function pintarRenombrar(enfocar) {
+  if (!renombrar) return;
+  var sheet = $("sheet");
+  var h = "<div class='box' role='dialog' aria-modal='true' aria-label='Cambiar nombre'><h2 style='margin:0 0 8px'>Cambiar nombre</h2>";
+  h += "<form id='renForm'><label class='f' for='renNombre'>Nombre de la categoría</label>";
+  h += "<input id='renNombre' type='text' maxlength='40' autocomplete='off' enterkeyhint='done' value='" + esc(renombrar.texto) + "'>";
+  h += "<div id='renError' role='alert' style='color:#a32020;margin-top:6px'>" + esc(renombrar.msg || "") + "</div>";
+  h += "<button class='big' type='submit'>Guardar</button></form>";
+  h += "<button class='big quiet' type='button' data-act='renNo'>Cancelar</button></div>";
+  sheet.innerHTML = h;
+  sheet.hidden = false;
+  $("renForm").onsubmit = function (e) { e.preventDefault(); guardarRenombrar(); };
+  if (enfocar) {
+    var input = $("renNombre");
+    input.focus();
+    try { input.select(); } catch (err) {}
+  }
+}
+function guardarRenombrar() {
+  if (!renombrar) return;
+  var input = $("renNombre");
+  var name = ((input && input.value) || "").trim().replace(/\s+/g, " ");
+  renombrar.texto = (input && input.value) || "";
+  if (!name) { renombrar.msg = "Escribí el nombre de la categoría."; pintarRenombrar(true); return; }
+  if (nombreRepetido(name, renombrar.cat)) { renombrar.msg = "Ya hay una categoría con ese nombre."; pintarRenombrar(true); return; }
+  var m = loadNombres();
+  if (name === renombrar.cat) delete m[renombrar.cat]; else m[renombrar.cat] = name;
+  saveNombres(m);
+  renombrar = null;
+  $("sheet").hidden = true;
+  if (history.state && history.state.renombrar) history.back();
+  refresh(); drawMap(false); render();
+}
+function cerrarRenombrar() {
+  if (!renombrar) return false;
+  renombrar = null;
+  $("sheet").hidden = true;
+  return true;
+}
+function cancelarRenombrar() {
+  if (!renombrar) return;
+  if (history.state && history.state.renombrar) history.back(); else cerrarRenombrar();
 }
 
 var DESTKEY = "compras-flores-destinos-v1";
@@ -942,7 +1010,7 @@ function openMark(ids, i) {
     "<div>" + (ids.length > 1 ? "Foto " + (i + 1) + " de " + ids.length : "") + "<h2>¿Qué es esta foto?</h2>" + esc(localName(r.storeId)) + "</div></div>" +
     (i + 1 < ids.length ? "<label class='chk'><input type='checkbox' id='remAll'> Usar lo mismo para las que faltan</label>" : "") +
     "<div class='remGrid'>" + opts.map(function (c) {
-      return "<button class='small' data-act='remSet' data-c='" + esc(c) + "' aria-pressed='" + (gastoKey(c) === current) + "'>" + esc(c) + "</button>";
+      return "<button class='small' data-act='remSet' data-c='" + esc(c) + "' aria-pressed='" + (gastoKey(c) === current) + "'>" + esc(nombreCat(c)) + "</button>";
     }).join("") + "<div id='remAdd'>" + markCatButton() + "</div></div>" +
     "<button class='big quiet' data-act='remCancel'>" + (r.que ? "Cancelar" : "Dejar sin marcar") + "</button></div>";
   sheet.hidden = false;
@@ -1161,7 +1229,7 @@ function openBuy() {
   var first = l[0] || (f.vende || [])[0] || cats[0];
   var sheet = $("sheet");
   sheet.innerHTML = "<div class='box'><h2 style='margin:0 0 6px'>Compré en " + esc(f.nombre) + "</h2>" +
-    "<label class='f'>¿Qué compraste?</label><select id='bCat'>" + cats.map(function (c) { return "<option" + (c === first ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("") + "</select>" +
+    "<label class='f'>¿Qué compraste?</label><select id='bCat'>" + cats.map(function (c) { return "<option value='" + esc(c) + "'" + (c === first ? " selected" : "") + ">" + esc(nombreCat(c)) + "</option>"; }).join("") + "</select>" +
     "<label class='f'>Monto gastado ($)</label><input id='bAmt' type='number' inputmode='decimal' placeholder='80000'>" +
     "<label class='f'>Cantidad de prendas</label><input id='bQty' type='number' inputmode='numeric' value='1'>" +
     "<label class='f'>Nota (opcional)</label><input id='bNote' type='text'>" +
@@ -1190,12 +1258,12 @@ function saveBuy() {
       .then(remLoad, remLoad).then(function () { render(); });
   }
   ui.focusId = null; ui.arrived = null; ui.notified = null;
-  ui.msg = "Guardado: " + money(amt) + " en " + cat + " (" + f.nombre + ")." + (done ? " " + cat + " conseguido, ruta recalculada." : "");
+  ui.msg = "Guardado: " + money(amt) + " en " + nombreCat(cat) + " (" + f.nombre + ")." + (done ? " " + nombreCat(cat) + " conseguido, ruta recalculada." : "");
   refresh();
 }
 function backPending(id) { S.status[id] = { s: "pending", t: Date.now() }; save(); ui.msg = ""; refresh(); }
 function toggleCat(c, done) { S.catState[c] = { done: done, t: Date.now() }; save(); refresh(); }
-function addCat() { var el = $("newCat"); var c = (el.value || "").trim(); if (!c || allRubros().indexOf(c) >= 0) return; S.catsAdded.push(c); S.catsRemoved = S.catsRemoved.filter(function (x) { return x !== c; }); save(); el.value = ""; refresh(); }
+function addCat() { var el = $("newCat"); var c = (el.value || "").trim(); if (!c || allRubros().indexOf(c) >= 0 || nombreRepetido(c)) return; S.catsAdded.push(c); S.catsRemoved = S.catsRemoved.filter(function (x) { return x !== c; }); save(); el.value = ""; refresh(); }
 function delCat(c) { S.catsAdded = S.catsAdded.filter(function (x) { return x !== c; }); if (S.catsRemoved.indexOf(c) < 0) S.catsRemoved.push(c); save(); refresh(); }
 function delPurchase(id) {
   var rs = remFor(id);
@@ -1207,13 +1275,13 @@ function setManual(id) { var s = storeById(id); if (!s) return; S.manualPos = { 
 function summaryText() {
   var total = totalSpent(), rest = uncategorized(total);
   var lines = ["Compras en Flores - " + new Date().toLocaleDateString("es-AR"), "Total: " + money(total) + unitsLabel(totalUnits())];
-  allRubros().forEach(function (c) { if (spentBy(c)) lines.push("- " + c + ": " + money(spentBy(c)) + unitsLabel(unitsBy(c))); });
+  allRubros().forEach(function (c) { if (spentBy(c)) lines.push("- " + nombreCat(c) + ": " + money(spentBy(c)) + unitsLabel(unitsBy(c))); });
   if (rest > 0) lines.push("- Sin categoría: " + money(rest));
   lines.push("", "Detalle por local:");
   expenseIds(false).forEach(function (id) {
     var a = localAmounts(id);
     lines.push(localName(id) + ": " + money(a.total));
-    Object.keys(a.cats).forEach(function (c) { lines.push("- " + c + ": " + money(a.cats[c])); });
+    Object.keys(a.cats).forEach(function (c) { lines.push("- " + nombreCat(c) + ": " + money(a.cats[c])); });
     if (a.total > a.sum) lines.push("- Sin categoría: " + money(a.total - a.sum));
   });
   return lines.join("\n");
@@ -1259,6 +1327,7 @@ function storagePrefixMeli() {
   PROXKEY = "compras-flores-meli-proxima-v1";
   BKEY = "compras-flores-meli-buscador-v1";
   XKEY = "compras-flores-meli-extra-v1";
+  NKEY = "compras-flores-meli-nombres-v1";
   HKEY = "compras-flores-meli-ocultos-v1";
   TELKEY = "compras-flores-meli-tel-v1";
   TIMONKEY = "compras-flores-meli-timon-v1";
@@ -1346,6 +1415,7 @@ function bCats() {
   return cats.length ? cats : [missing()[0] || rubros()[0] || "Otros"];
 }
 function bCatText(cats) {
+  cats = nombresCats(cats);
   return cats.length === 1 ? cats[0] : cats.slice(0, -1).join(", ") + " y " + cats[cats.length - 1];
 }
 
@@ -1479,7 +1549,7 @@ function pickHtml(job, r, i) {
   var h = "<p><b>¿Qué vende este proveedor?</b></p><div class='bcats'>";
   cats.forEach(function (c) {
     var on = B.pick.cats.indexOf(c) >= 0;
-    h += "<button type='button' class='small" + (on ? " selon" : "") + "' data-act='bPick' data-c='" + esc(c) + "'>" + (on ? "✓ " : "") + esc(c) + "</button>";
+    h += "<button type='button' class='small" + (on ? " selon" : "") + "' data-act='bPick' data-c='" + esc(c) + "'>" + (on ? "✓ " : "") + esc(nombreCat(c)) + "</button>";
   });
   h += "</div>";
   if (B.pick.nueva) {
@@ -1521,9 +1591,9 @@ function renderBuscar() {
       "<div class='bcats' role='group' aria-label='Categorías para sumar al recorrido'>" + allRubros().map(function (c) {
         var on = B.rubros.indexOf(c) >= 0;
         if (on) marked = true;
-        return "<button class='small" + (on ? " selon" : "") + "' data-act='bCat' data-c='" + esc(c) + "' aria-pressed='" + on + "'>" + (on ? "✓ " : "") + esc(c) + "</button>";
+        return "<button class='small" + (on ? " selon" : "") + "' data-act='bCat' data-c='" + esc(c) + "' aria-pressed='" + on + "'>" + (on ? "✓ " : "") + esc(nombreCat(c)) + "</button>";
       }).join("") + "</div>";
-    if (!marked) h += "<p class='muted'>Si no marcás ninguna, va como " + esc(bCats()[0]) + ".</p>";
+    if (!marked) h += "<p class='muted'>Si no marcás ninguna, va como " + esc(nombreCat(bCats()[0])) + ".</p>";
   }
   B.jobs.forEach(function (job) {
     h += "<div class='card'><div class='bhead'>" + (job.thumb ? "<img src='" + job.thumb + "' alt=''>" : "") + "<div><b>" + esc(job.prenda || job.nota || "Búsqueda") + "</b><div class='muted'>" + new Date(job.t).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) + " · " +
@@ -1559,7 +1629,7 @@ function openStoreDetail(id) {
   var sheet = $("sheet");
   sheet.innerHTML = "<div class='box' role='dialog' aria-modal='true' aria-label='" + esc(s.nombre) + "'><h2 style='margin:0 0 8px'>" + esc(s.nombre) + "</h2>" +
     (s.direccion ? "<p>" + esc(s.direccion) + "</p>" : "") +
-    ((s.vende || []).length && !(listaMeli() && !marcadoVende(s)) ? "<p>Vende: " + esc((s.vende || []).join(", ")) + "</p>" : "") +
+    ((s.vende || []).length && !(listaMeli() && !marcadoVende(s)) ? "<p>Vende: " + esc(nombresCats(s.vende || []).join(", ")) + "</p>" : "") +
     vendeEditorHtml(s) +
     (s.nota ? "<p class='muted'>" + esc(s.nota) + "</p>" : "") +
     (links.length ? linksHtml(links) : "<p class='muted'>Este local no tiene links guardados.</p>") +
@@ -1580,7 +1650,7 @@ function openVisita(id) {
 }
 function legendHtml() {
   var cats = []; cache.route.forEach(function (s) { var c = lookingFor(s)[0]; if (c && cats.indexOf(c) < 0) cats.push(c); });
-  var h = cats.map(function (c) { return "<span><i style='background:" + PALETTE[Math.max(0, rubros().indexOf(c)) % PALETTE.length] + "'></i>" + esc(c) + "</span>"; }).join("");
+  var h = cats.map(function (c) { return "<span><i style='background:" + PALETTE[Math.max(0, rubros().indexOf(c)) % PALETTE.length] + "'></i>" + esc(nombreCat(c)) + "</span>"; }).join("");
   return "<div class='legend'>" + h + "<span><i style='background:#8a8a8a'></i>Ya fui / no hace falta</span><span><i style='background:#1f4fa3;border-radius:3px'></i>P Estacionamiento</span></div>";
 }
 function renderAhora() {
@@ -1612,7 +1682,7 @@ function renderAhora() {
       var lf = lookingFor(f);
       var isNext = r[0] && r[0].id === f.id;
       h += "<div class='card'><h2>" + esc(f.nombre) + (isNext ? " · próxima parada" : "") + "</h2><p>" + esc(f.direccion) + "</p>" +
-        (lf.length ? "<p>Buscás acá: <b>" + esc(lf.join(", ")) + "</b></p>" : "<p>Vende: " + esc((f.vende || []).join(", ")) + "</p>") +
+        (lf.length ? "<p>Buscás acá: <b>" + esc(nombresCats(lf).join(", ")) + "</b></p>" : "<p>Vende: " + esc(nombresCats(f.vende || []).join(", ")) + "</p>") +
         (f.nota ? "<p class='muted'>" + esc(f.nota) + "</p>" : "") + (f.horario ? "<p class='muted'>Horario: " + esc(f.horario) + "</p>" : "") +
         (f.web ? "<p><a class='lnk' href='" + esc(f.web) + "' target='_blank' rel='noopener'>Ver su publicación</a></p>" : "") +
         (stOf(f.id) !== "pending" ? "<p>Estado: " + statusTag(f.id) + "</p>" : "") + "</div>";
@@ -1625,7 +1695,7 @@ function renderAhora() {
   }
   if (r.length) {
     h += "<div class='card'><h2>Ruta</h2><p class='muted'>" + metersLabel(cache.legs.reduce(function (a, b) { return a + b; }, 0)) + " · unos " + minutes(cache.legs.reduce(function (a, b) { return a + b; }, 0)) + " min caminando. Sale de: " + (cache.start.src === "gps" ? "tu ubicación" : cache.start.src === "parking" ? esc(parking().nombre) : esc((storeById(cache.start.id) || {}).nombre || "el último local")) + ".</p>";
-    r.forEach(function (s, i) { h += "<div class='row' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b><span class='num'>" + (i + 1) + "</span>" + esc(s.nombre) + "</b><span class='muted'>" + esc(lookingFor(s).join(", ")) + "</span></div><span class='muted'>" + metersLabel(cache.legs[i]) + "</span></div>"; });
+    r.forEach(function (s, i) { h += "<div class='row' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b><span class='num'>" + (i + 1) + "</span>" + esc(s.nombre) + "</b><span class='muted'>" + esc(nombresCats(lookingFor(s)).join(", ")) + "</span></div><span class='muted'>" + metersLabel(cache.legs[i]) + "</span></div>"; });
     h += "</div>";
   }
   h += legendHtml();
@@ -1638,7 +1708,7 @@ function renderLista() {
   var h = "<div class='card'><h2>Lista de compras</h2><p class='muted'>Tildá lo que ya conseguiste: la ruta se recalcula sola.</p>";
   allRubros().forEach(function (c) {
     var done = !!(S.catState[c] && S.catState[c].done);
-    h += "<div class='row'><label class='chk l'><input type='checkbox' data-act='cat' data-c='" + esc(c) + "'" + (done ? " checked" : "") + "> <span><b>" + esc(c) + "</b><span class='muted'>" + (spentBy(c) ? money(spentBy(c)) + unitsLabel(unitsBy(c)) : "sin compras") + "</span></span></label>" +
+    h += "<div class='row'><label class='chk l'><input type='checkbox' data-act='cat' data-c='" + esc(c) + "'" + (done ? " checked" : "") + "> <span><b>" + esc(nombreCat(c)) + "</b><span class='muted'>" + (spentBy(c) ? money(spentBy(c)) + unitsLabel(unitsBy(c)) : "sin compras") + "</span></span></label>" +
       (rubros().indexOf(c) >= 0 ? "<button class='small' data-act='delcat' data-c='" + esc(c) + "'>Quitar</button>" : "") + "</div>";
   });
   h += "</div><label class='f'>Agregar rubro</label><input id='newCat' type='text' placeholder='Camisas'><button class='big quiet' data-act='addcat'>Agregar</button>";
@@ -1651,7 +1721,7 @@ function renderGastos() {
   var max = Math.max.apply(null, cats.map(spentBy).concat([rest, 1]));
   var h = "<div class='card'><h2>Total gastado</h2><div class='gTotal'>" + money(total) + "</div>";
   function bar(c, amount, qty) {
-    return "<div style='margin-top:10px'><b>" + esc(c) + "</b> · " + money(amount) + unitsLabel(qty) +
+    return "<div style='margin-top:10px'><b>" + esc(nombreCat(c)) + "</b> · " + money(amount) + unitsLabel(qty) +
       "<div class='bar' style='width:" + Math.max(3, Math.round(100 * amount / max)) + "%'></div></div>";
   }
   cats.forEach(function (c) { h += bar(c, spentBy(c), unitsBy(c)); });
@@ -1681,7 +1751,7 @@ function amountInput(attrs, n) {
   return "<input type='text' inputmode='numeric' " + attrs + " value='" + (n ? money(n).slice(1) : "") + "' placeholder='0'>";
 }
 function localCatsHtml(a) {
-  var h = Object.keys(a.cats).map(function (c) { return "<div class='gCat'><span>" + esc(c) + "</span><b>" + money(a.cats[c]) + "</b></div>"; }).join("");
+  var h = Object.keys(a.cats).map(function (c) { return "<div class='gCat'><span>" + esc(nombreCat(c)) + "</span><b>" + money(a.cats[c]) + "</b></div>"; }).join("");
   if (a.total > a.sum) h += "<div class='gCat muted'><span>Sin categoría</span><b>" + money(a.total - a.sum) + "</b></div>";
   return h || "<p class='muted'>Anotá abajo el total del remito y lo gastado por categoría.</p>";
 }
@@ -1873,10 +1943,10 @@ function itemsHtml(id) {
   var cats = gastoCats();
   return localItems(id).map(function (it, i) {
     var opts = "<option value=''>Elegí la categoría</option>" + cats.map(function (c) {
-      return "<option value='" + esc(c) + "'" + (gastoKey(c) === gastoKey(it.cat) ? " selected" : "") + ">" + esc(c) + "</option>";
+      return "<option value='" + esc(c) + "'" + (gastoKey(c) === gastoKey(it.cat) ? " selected" : "") + ">" + esc(nombreCat(c)) + "</option>";
     }).join("");
     if (it.cat && !cats.some(function (c) { return gastoKey(c) === gastoKey(it.cat); })) {
-      opts += "<option value='" + esc(it.cat) + "' selected>" + esc(it.cat) + "</option>";
+      opts += "<option value='" + esc(it.cat) + "' selected>" + esc(nombreCat(it.cat)) + "</option>";
     }
     return "<div class='gItem'><label class='f'>Ítem " + (i + 1) + "<select data-item-cat='" + esc(it.key) + "'>" + opts + "</select></label>" +
       "<label class='f'>Monto ($)" + amountInput("data-item='" + esc(it.key) + "'", it.amount) + "</label>" +
@@ -2070,7 +2140,7 @@ function showLocal(id) {
   function finish(e) {
     if (!drag || (e && e.pointerId !== drag.id)) return;
     clearTimeout(drag.timer);
-    var chip = drag.chip, lifted = drag.lifted, ph = drag.ph;
+    var chip = drag.chip, lifted = drag.lifted, ph = drag.ph, toque = !lifted && !!e && e.type === "pointerup";
     if (lifted && ph && ph.parentNode) ph.parentNode.insertBefore(chip, ph);
     if (ph && ph.parentNode) ph.parentNode.removeChild(ph);
     chip.classList.remove("dragging");
@@ -2085,7 +2155,7 @@ function showLocal(id) {
     chip.style.transform = "";
     drag = null;
     ui.prioDrag = false;
-    if (!lifted) { render(); return; }
+    if (!lifted) { render(); if (toque) abrirRenombrar(chip.getAttribute("data-cat")); return; }
     var row = $("prioRow"); if (!row) return;
     var order = chipsOf(row).map(function (b) { return b.getAttribute("data-cat"); });
     savePriority(order);
@@ -2099,6 +2169,7 @@ function showLocal(id) {
 })();
 
 window.addEventListener("popstate", function () {
+  if (cerrarRenombrar()) { if (ui.local !== null) pushLocal(); return; }
   if (R.mark) { closeMark(); if (ui.local !== null) pushLocal(); return; }
   if (ui.local === null) return;
   if (R.view) { closeViewer(); pushLocal(); return; }
@@ -2122,7 +2193,7 @@ function pintarNuevoLocal() {
   h += "<p><b>¿Qué vende?</b></p><p class='muted'>Podés marcarlo ahora o después, tocando el local.</p><div class='bcats'>";
   cats.forEach(function (c) {
     var on = nuevoLocal.cats.indexOf(c) >= 0;
-    h += "<button type='button' class='small" + (on ? " selon" : "") + "' data-act='nuevoCat' data-c='" + esc(c) + "'>" + (on ? "✓ " : "") + esc(c) + "</button>";
+    h += "<button type='button' class='small" + (on ? " selon" : "") + "' data-act='nuevoCat' data-c='" + esc(c) + "'>" + (on ? "✓ " : "") + esc(nombreCat(c)) + "</button>";
   });
   h += "</div>";
   if (nuevoLocal.msg) h += "<p class='muted'>" + esc(nuevoLocal.msg) + "</p>";
@@ -2581,6 +2652,7 @@ document.addEventListener("click", function (e) {
         var inp = $("bNuevaCat");
         var c = ((inp && inp.value) || "").trim();
         if (!c) return;
+        if (allRubros().indexOf(c) < 0 && nombreRepetido(c)) { B.pick.texto = c; render(); return; }
         rememberCats([c]);
         if (B.pick.cats.indexOf(c) < 0) B.pick.cats.push(c);
         B.pick.nueva = false; B.pick.texto = "";
@@ -2606,6 +2678,7 @@ document.addEventListener("click", function (e) {
       break;
     case "nuevoGuardar": terminarNuevoLocal(); break;
     case "nuevoCancelar": nuevoLocal = null; $("sheet").hidden = true; break;
+    case "renNo": cancelarRenombrar(); break;
     case "delStore": e.stopPropagation(); deleteStore(id); break;
     case "visited": e.stopPropagation(); openVisita(id); break;
     case "visitSet": {
