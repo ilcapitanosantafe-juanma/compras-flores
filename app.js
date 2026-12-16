@@ -1445,7 +1445,7 @@ function sendToTimon() {
   downloadPhoto(f);
 }
 function downloadPhoto(f) { downloadBlob(f, f.name); B.msg = "Descargué la foto (carpeta Descargas). Mandásela al chat de Timón."; render(); }
-function bReadInputs() { var n = $("bNota"), c = $("bCodigo"); if (n) B.nota = n.value; if (c) B.codigoTmp = c.value; }
+function bReadInputs() { var n = $("bNota"), c = $("bCodigo"), k = $("bNuevaCat"); if (n) B.nota = n.value; if (c) B.codigoTmp = c.value; if (k && B.pick) B.pick.texto = k.value; }
 function saveCode() { var v = String(B.codigoTmp || "").trim(); if (!v) return; B.codigo = v; B.askCode = false; B.codigoTmp = ""; bSave(); quickSearch(); }
 function quickSearch() {
   if (!B.photo) return;
@@ -1909,13 +1909,14 @@ function renderGastos() {
   }
   cats.forEach(function (c) { h += bar(c, spentBy(c), unitsBy(c)); });
   if (rest > 0) h += bar("Sin categoría", rest);
-  if (!total) h += "<p class='muted'>Elegí un local, cargá una foto y entrá al local para anotar los montos.</p>";
+  if (!total) h += "<p class='muted'>Elegí un local y anotá el gasto a mano, o cargá una foto si querés.</p>";
   h += "</div>" + msg + "<div class='card'><h2>Cargar fotos</h2><label class='f' for='looseStore'>Local</label>" +
     "<select id='looseStore'><option value=''>Elegí el local</option>" + stores().map(function (s) { return "<option value='" + esc(s.id) + "'>" + esc(s.nombre) + "</option>"; }).join("") + "<option value='" + OTROS_GASTO + "'>Otros</option></select>" +
+    "<button type='button' class='big quiet' data-act='gastoMano'>Anotar el gasto a mano</button>" +
     "<button type='button' class='big quiet' data-act='otrosGasto'>Anotar un gasto en Otros</button>" +
     remBtns("loose") + "<p class='muted'>Las fotos de modelos o del remito quedan solo en este celu.</p></div>";
   var ids = expenseIds(true);
-  h += "<div class='card'><h2>Locales</h2>" + (ids.length ? "" : "<p class='muted'>Acá van a quedar los locales donde cargues fotos.</p>");
+  h += "<div class='card'><h2>Locales</h2>" + (ids.length ? "" : "<p class='muted'>Acá van a quedar los locales donde anotes un gasto.</p>");
   ids.forEach(function (id) {
     h += "<div class='gBlock'><button class='row gLocal' data-act='local' data-id='" + esc(id) + "'><b>" + esc(localName(id)) + "</b><span>›</span></button>" +
       (id === OTROS_GASTO ? "" : "<div class='pair gActs'>" + waBtnHtml(id) + retiroBtnHtml(id, "lista") + "</div>") + "</div>";
@@ -2595,7 +2596,7 @@ function render(forceGastos, fromGps) {
   if (looseSel && $("looseStore")) $("looseStore").value = looseSel;
   if (!ui.prioDrag && !(fromGps && (ui.deslizando || document.querySelector(".swipe.open")))) $("tab-locales").innerHTML = ui.tab === "locales" ? renderLocales() : "";
   // Mientras escribe en el buscador no se redibuja (no cerrar el teclado); se actualiza al salir del campo.
-  var act = document.activeElement, typing = ui.tab === "buscar" && act && /^b(Nota|Codigo)$/.test(act.id || "");
+  var act = document.activeElement, typing = ui.tab === "buscar" && act && /^(bNota|bCodigo|bNuevaCat)$/.test(act.id || "");
   if (ui.tab === "buscar") bReadInputs();
   if (!typing) $("tab-buscar").innerHTML = ui.tab === "buscar" ? renderBuscar() : "";
   var typingT = ui.tab === "timon" && document.activeElement && document.activeElement.id === "timonTexto";
@@ -2909,6 +2910,12 @@ document.addEventListener("click", function (e) {
     }
     case "meliVende": toggleMeliVende(id, el.getAttribute("data-c")); break;
     case "fichaCat": toggleFichaCat(id, el.getAttribute("data-c")); break;
+    case "gastoMano": {
+      var selMano = $("looseStore");
+      var idMano = selMano ? selMano.value : "";
+      if (!idMano) { ui.msg = "Elegí primero el local."; render(true); break; }
+      rememberLocal(idMano); save(); showLocal(idMano); break;
+    }
     case "otrosGasto": rememberLocal(OTROS_GASTO); save(); showLocal(OTROS_GASTO); break;
     case "visitNo": fichaCatsAviso = ""; $("sheet").hidden = true; break;
     case "retiro": openRetiroConfirm(id || ui.local); break;
