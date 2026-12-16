@@ -2724,11 +2724,9 @@ function boot() {
     }
     mergeExtra(); applyVendeMap(); dropHidden(); buildGraph();
     initMap(); recompute(true); drawMap(true); showTab();
-    if (listaMeli()) {
-      var btnTimon = document.querySelector('#tabs button[data-tab="timon"]');
-      if (btnTimon) btnTimon.hidden = true;
-      if (ui.tab === "timon") ui.tab = "locales";
-    }
+    var btnTimon = document.querySelector('#tabs button[data-tab="timon"]');
+    if (btnTimon) btnTimon.hidden = true;
+    if (ui.tab === "timon") ui.tab = "locales";
     startGps();
     remLoad().then(function () { render(); });
     window.__app = { R: R, ui: ui, S: function () { return S; }, cache: cache, B: B };
