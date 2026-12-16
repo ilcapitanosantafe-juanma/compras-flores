@@ -721,7 +721,7 @@ var R = { list: [], urls: {}, buy: [], target: null, view: null, mark: null, bus
 function idbOpen() {
   return new Promise(function (res, rej) {
     if (!window.indexedDB) { rej(new Error("sin indexedDB")); return; }
-    var rq = indexedDB.open("compras-flores-remitos", 1);
+    var rq = indexedDB.open(listaMeli() ? "compras-flores-meli-remitos" : "compras-flores-remitos", 1);
     rq.onupgradeneeded = function () { var db = rq.result; if (!db.objectStoreNames.contains("remitos")) db.createObjectStore("remitos", { keyPath: "id" }); };
     rq.onsuccess = function () { res(rq.result); };
     rq.onerror = function () { rej(rq.error); };
@@ -1187,6 +1187,30 @@ function serverUrl() { try { return localStorage.getItem("compras-flores-buscado
 function loadExtra() { try { return JSON.parse(localStorage.getItem(XKEY) || "[]"); } catch (e) { return []; } }
 function saveExtra(l) { try { localStorage.setItem(XKEY, JSON.stringify(l)); } catch (e) {} }
 function mergeExtra() { loadExtra().forEach(function (s) { if (!storeById(s.id)) DATA.locales.push(s); }); }
+var LISTAKEY = "compras-flores-lista-v1";
+function listaMeli() {
+  try {
+    var q = new URLSearchParams(location.search);
+    if (q.get("meli") === "1") localStorage.setItem(LISTAKEY, "meli");
+    if (q.get("meli") === "0") localStorage.removeItem(LISTAKEY);
+    return localStorage.getItem(LISTAKEY) === "meli";
+  } catch (e) { return false; }
+}
+function storagePrefixMeli() {
+  if (!listaMeli()) return;
+  KEY = "compras-flores-meli-app-v1";
+  PKEY = "compras-flores-meli-prioridad-v1";
+  DESTKEY = "compras-flores-meli-destinos-v1";
+  DESTACT = "compras-flores-meli-destino-activo-v1";
+  PROXKEY = "compras-flores-meli-proxima-v1";
+  BKEY = "compras-flores-meli-buscador-v1";
+  XKEY = "compras-flores-meli-extra-v1";
+  HKEY = "compras-flores-meli-ocultos-v1";
+  TELKEY = "compras-flores-meli-tel-v1";
+  TIMONKEY = "compras-flores-meli-timon-v1";
+  TIMONHILO = "compras-flores-meli-timon-hilo-v1";
+  S = load();
+}
 var HKEY = "compras-flores-ocultos-v1";
 function loadHidden() { try { return JSON.parse(localStorage.getItem(HKEY) || "[]"); } catch (e) { return []; } }
 function saveHidden(l) { try { localStorage.setItem(HKEY, JSON.stringify(l)); } catch (e) {} }
@@ -2525,12 +2549,16 @@ document.addEventListener("input", function (e) { if (e.target && e.target.id ==
 
 // ---------- arranque ----------
 function boot() {
+  storagePrefixMeli();
   applyMapLayout();
   Promise.all([
     fetch("stores.json", { cache: "no-cache" }).then(function (r) { return r.json(); }),
-    fetch("walk.json", { cache: "no-cache" }).then(function (r) { return r.json(); }).catch(function () { return { ways: [] }; })
+    fetch("walk.json", { cache: "no-cache" }).then(function (r) { return r.json(); }).catch(function () { return { ways: [] }; }),
+    listaMeli() ? fetch("meli-stores.json", { cache: "no-cache" }).then(function (r) { return r.json(); }) : Promise.resolve(null)
   ]).then(function (res) {
-    DATA = res[0]; WALK = res[1]; mergeExtra(); dropHidden(); buildGraph();
+    DATA = res[0]; WALK = res[1];
+    if (listaMeli() && res[2] && Array.isArray(res[2].locales)) DATA.locales = res[2].locales;
+    mergeExtra(); dropHidden(); buildGraph();
     initMap(); recompute(true); drawMap(true); showTab();
     startGps();
     remLoad().then(function () { render(); });

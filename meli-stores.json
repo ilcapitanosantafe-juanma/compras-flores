@@ -1,0 +1,452 @@
+{
+  "locales": [
+    {
+      "id": "meli-lidalf",
+      "nombre": "Lidalf",
+      "direccion": "Helguera 361",
+      "lat": -34.6275959,
+      "lng": -58.474068,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Otro local en Bogotá 3043 (galería La Faiet, locales 1 y 2).",
+      "web": "",
+      "horario": "7:30 a 16:30 · cierra temprano",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-wuau",
+      "nombre": "Wuau",
+      "direccion": "Helguera 445",
+      "lat": -34.6265817,
+      "lng": -58.4745309,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Otros locales: Cuenca 410 y Av. Avellaneda 3177 y 2901.",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-belgica",
+      "nombre": "Bélgica",
+      "direccion": "Helguera 478",
+      "lat": -34.6262855,
+      "lng": -58.4748208,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-vog-the-label",
+      "nombre": "Vög The Label",
+      "direccion": "Helguera 534",
+      "lat": -34.6255617,
+      "lng": -58.4751643,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Otro local en Aranguren 3389 b.",
+      "web": "",
+      "horario": "8:00 a 16:30 · cierra temprano",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-for-you-audaz",
+      "nombre": "For You / Audaz",
+      "direccion": "Helguera 555",
+      "lat": -34.6253471,
+      "lng": -58.4750146,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Abre a las 9. Otro local en Helguera 444.",
+      "web": "",
+      "horario": "9:00 a 17:00 · abre tarde",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-baccana",
+      "nombre": "Baccana",
+      "direccion": "Morón 3099",
+      "lat": -34.624774,
+      "lng": -58.475225,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Esquina de Morón y Helguera. Otro local en Cuenca 773, local 2.",
+      "web": "",
+      "horario": "8:00 a 17:00",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-dos-chingadas",
+      "nombre": "Dos Chingadas",
+      "direccion": "Helguera 614",
+      "lat": -34.6247294,
+      "lng": -58.4755498,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Es su local mayorista.",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-maysix-m6",
+      "nombre": "Maysix (M6)",
+      "direccion": "Helguera 616",
+      "lat": -34.6247132,
+      "lng": -58.4755573,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Fabricantes.",
+      "web": "",
+      "horario": "8:00 a 17:00",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-holic",
+      "nombre": "Holic",
+      "direccion": "Helguera 622",
+      "lat": -34.6246646,
+      "lng": -58.4755797,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Otro local en Campana 504. WhatsApp 11 6560-5110",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-apricot",
+      "nombre": "Apricòt",
+      "direccion": "Helguera 656, local 1",
+      "lat": -34.6243891,
+      "lng": -58.4757068,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Fabricantes. Talles del S al 2XL.",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-apres-studio",
+      "nombre": "Après Studio",
+      "direccion": "Helguera 698",
+      "lat": -34.6240489,
+      "lng": -58.4758639,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Esquina de Helguera y Felipe Vallese. Talles del S al XXXL.",
+      "web": "",
+      "horario": "8:00 a 16:00 · cierra temprano",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-ronna",
+      "nombre": "Ronna",
+      "direccion": "Morón 3177",
+      "lat": -34.6250253,
+      "lng": -58.4761789,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Fabricantes. WhatsApp 11 3029-6303",
+      "web": "",
+      "horario": "7:30 a 17:00",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-strago",
+      "nombre": "Strago",
+      "direccion": "Morón 3289",
+      "lat": -34.6253904,
+      "lng": -58.4774321,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Otro local en Helguera 664. WhatsApp 11 2365-3928",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-amalti",
+      "nombre": "Amalti",
+      "direccion": "Morón 3286, local A",
+      "lat": -34.6254968,
+      "lng": -58.4773387,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Enfrente de Strago. Solo comercios.",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-festival-chic",
+      "nombre": "Festival Chic",
+      "direccion": "Campana 664",
+      "lat": -34.6249054,
+      "lng": -58.4779668,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Sucursal nueva.",
+      "web": "",
+      "horario": "8:00 a 17:00",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-malta",
+      "nombre": "Malta",
+      "direccion": "Campana 580, local 2",
+      "lat": -34.6257726,
+      "lng": -58.4775691,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Compra mínima de 10 prendas.",
+      "web": "",
+      "horario": "7:00 a 17:00",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-brass",
+      "nombre": "Brass",
+      "direccion": "Morón 3384, local B",
+      "lat": -34.6257651,
+      "lng": -58.4783957,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Su perfil dice “venta online”: confirmá que atienden en el local. WhatsApp 11 3100-6296",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-noppi",
+      "nombre": "Noppi",
+      "direccion": "Aranguren 3423",
+      "lat": -34.6267949,
+      "lng": -58.4785552,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "",
+      "web": "",
+      "horario": "7:30 a 16:30 · cierra temprano",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-skill",
+      "nombre": "Skill",
+      "direccion": "Emilio Lamarca 453",
+      "lat": -34.6275996,
+      "lng": -58.4789713,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Solo comercios. WhatsApp 11 2860-8982",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-arcane",
+      "nombre": "Arcane",
+      "direccion": "Emilio Lamarca 437",
+      "lat": -34.6277561,
+      "lng": -58.4788995,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "",
+      "web": "",
+      "horario": "7:30 a 17:00",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-sochic",
+      "nombre": "SoChic",
+      "direccion": "Concordia 441, local A",
+      "lat": -34.6274194,
+      "lng": -58.4778183,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Otro local en Morón 3265. WhatsApp 11 6854-0717",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-limit",
+      "nombre": "Limit",
+      "direccion": "Concordia 464",
+      "lat": -34.6272457,
+      "lng": -58.4780646,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "",
+      "web": "",
+      "horario": "7:00 a 17:00",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-urban-opcional",
+      "nombre": "Urban (opcional)",
+      "direccion": "Av. Avellaneda 3391",
+      "lat": -34.6278269,
+      "lng": -58.4775017,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Opcional. La otra línea de Play Urban, de paso entre Limit y Kayu.",
+      "web": "",
+      "horario": "",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-kayu",
+      "nombre": "Kayu",
+      "direccion": "Campana 428",
+      "lat": -34.6273313,
+      "lng": -58.4768614,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Compra mínima de $100.000. WhatsApp 11 5479-9230",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-costumbre",
+      "nombre": "Costumbre",
+      "direccion": "Campana 506",
+      "lat": -34.6263772,
+      "lng": -58.4772959,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Sweaters. Esquina de Campana y Aranguren. WhatsApp 11 6958-3839",
+      "web": "",
+      "horario": "7:30 a 16:30 · cierra temprano",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-bedani",
+      "nombre": "Bedani",
+      "direccion": "Aranguren 3250",
+      "lat": -34.6264029,
+      "lng": -58.4765531,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Solo comercios.",
+      "web": "",
+      "horario": "7:00 a 17:00",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-mansion",
+      "nombre": "Mansion",
+      "direccion": "Aranguren 3223",
+      "lat": -34.6262269,
+      "lng": -58.4763656,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "",
+      "web": "",
+      "horario": "7:40 a 16:30 · cierra temprano",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-leur",
+      "nombre": "Leur",
+      "direccion": "Aranguren 3211",
+      "lat": -34.6261981,
+      "lng": -58.4762541,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Fabricantes, solo por mayor. WhatsApp 11 6259-3137",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-play-play-urban",
+      "nombre": "Play (Play Urban)",
+      "direccion": "Cuenca 451",
+      "lat": -34.6267679,
+      "lng": -58.4757095,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "La línea Urban está en Av. Avellaneda 3391 (opcional). WhatsApp 11 6865-8422",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-elisee",
+      "nombre": "Elisée",
+      "direccion": "Cuenca 449",
+      "lat": -34.6267889,
+      "lng": -58.4756998,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Al lado de Play. WhatsApp 11 3663-0063",
+      "web": "",
+      "horario": "Confirmar horario",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-ask-denim",
+      "nombre": "Ask Denim",
+      "direccion": "Aranguren 3150",
+      "lat": -34.6261292,
+      "lng": -58.4754931,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Solo comercios. Otro local en Helguera 821.",
+      "web": "",
+      "horario": "8:00 a 17:00",
+      "origen": "Lista de Claude para Meli"
+    },
+    {
+      "id": "meli-las-martinez",
+      "nombre": "Las Martínez",
+      "direccion": "Aranguren 3001",
+      "lat": -34.6255486,
+      "lng": -58.4739218,
+      "vende": [
+        "Otros"
+      ],
+      "nota": "Esquina de Aranguren y Argerich.",
+      "web": "",
+      "horario": "8:00 a 17:00",
+      "origen": "Lista de Claude para Meli"
+    }
+  ]
+}
