@@ -162,7 +162,17 @@ function sigueEnRuta(id) {
   return true;
 }
 function missing() { return rubros().filter(function (c) { return !(S.catState[c] && S.catState[c].done); }); }
-function lookingFor(s) { var m = missing(); return (s.vende || []).filter(function (c) { return m.indexOf(c) >= 0; }); }
+function etiquetaVende(s) {
+  var v = s.vende || [];
+  if (listaMeli() && (!v.length || (v.length === 1 && v[0] === "Otros"))) return "";
+  return v.length ? " · " + esc(v.join(", ")) : "";
+}
+function vendeParaRuta(s) {
+  var v = s.vende || [];
+  if (listaMeli() && (!v.length || (v.length === 1 && v[0] === "Otros"))) return rubros().slice();
+  return v;
+}
+function lookingFor(s) { var m = missing(); return vendeParaRuta(s).filter(function (c) { return m.indexOf(c) >= 0; }); }
 function spentBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.amount; }, 0); }
 function unitsBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.qty; }, 0); }
 function localName(id) {
@@ -229,7 +239,7 @@ function catRank(c) {
 }
 function storeRank(s) {
   var best = 999;
-  (s.vende || []).forEach(function (c) { var r = catRank(c); if (r < best) best = r; });
+  vendeParaRuta(s).forEach(function (c) { var r = catRank(c); if (r < best) best = r; });
   return best;
 }
 function planByPriority(start, elig) {
@@ -2055,7 +2065,7 @@ function renderLocales() {
     var i = cache.route.indexOf(s);
     var vst = stOf(s.id);
     var visitBtn = "<button type='button' class='small visit" + (vst === "visited" ? " on" : vst === "volver" ? " volver" : "") + "' data-act='visited' data-id='" + esc(s.id) + "'>" + esc(visitaLabel(s.id)) + "</button>";
-    h += "<div class='swipe'><button type='button' class='swipeDel' data-act='delStore' data-id='" + esc(s.id) + "'>Eliminar</button><div class='row swipeFront' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + " · " + esc((s.vende || []).join(", ")) + (i < 0 && sigueEnRuta(s.id) ? " · no hace falta" : "") + (s.extra ? " · sumado del buscador" : "") + "</span>" + (s.extra ? linksHtml(s.links && s.links.length ? s.links : (s.web ? resultLinks({ link: s.web }) : [])) : "") + "</div>" + visitBtn + "</div></div>";
+    h += "<div class='swipe'><button type='button' class='swipeDel' data-act='delStore' data-id='" + esc(s.id) + "'>Eliminar</button><div class='row swipeFront' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + etiquetaVende(s) + (i < 0 && sigueEnRuta(s.id) ? " · no hace falta" : "") + (s.extra ? " · sumado del buscador" : "") + "</span>" + (s.extra ? linksHtml(s.links && s.links.length ? s.links : (s.web ? resultLinks({ link: s.web }) : [])) : "") + "</div>" + visitBtn + "</div></div>";
   });
   h += "</div>";
   if (loadHidden().length) h += "<button class='big quiet' data-act='restoreStores'>Volver a mostrar los locales eliminados</button>";
@@ -2557,7 +2567,10 @@ function boot() {
     listaMeli() ? fetch("meli-stores.json", { cache: "no-cache" }).then(function (r) { return r.json(); }) : Promise.resolve(null)
   ]).then(function (res) {
     DATA = res[0]; WALK = res[1];
-    if (listaMeli() && res[2] && Array.isArray(res[2].locales)) DATA.locales = res[2].locales;
+    if (listaMeli() && res[2] && Array.isArray(res[2].locales)) {
+      DATA.locales = res[2].locales;
+      DATA.rubros = ["Vestidos", "Tops", "Shorts y minis", "Faldas", "Conjuntos", "Shorts de gym", "Minis de gym", "Remeras", "Musculosas", "Skort"];
+    }
     mergeExtra(); dropHidden(); buildGraph();
     initMap(); recompute(true); drawMap(true); showTab();
     startGps();
