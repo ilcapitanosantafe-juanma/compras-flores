@@ -1897,8 +1897,54 @@ function renderLista() {
   h += "</div><label class='f'>Agregar rubro</label><input id='newCat' type='text' placeholder='Camisas'><button class='big quiet' data-act='addcat'>Agregar</button>";
   return h;
 }
+
+function renderNuevoGasto(msg) {
+  var g = ui.gastoNuevo || { storeId: "", amount: 0, aviso: "" };
+  var opts = "<option value=''>Elegí el local</option>" + stores().map(function (s) {
+    return "<option value='" + esc(s.id) + "'" + (g.storeId === s.id ? " selected" : "") + ">" + esc(s.nombre) + "</option>";
+  }).join("") + "<option value='" + OTROS_GASTO + "'" + (g.storeId === OTROS_GASTO ? " selected" : "") + ">Otros</option>";
+  return "<button class='small' data-act='gastoNuevoCancelar'>‹ Volver a Gastos</button>" + (msg || "") +
+    "<div class='card'><h2>Cargar otro gasto</h2>" +
+    "<label class='f' for='gastoNuevoLocal'>Local</label><select id='gastoNuevoLocal'>" + opts + "</select>" +
+    "<label class='f' for='gastoNuevoMonto'>Monto ($)</label>" + amountInput("id='gastoNuevoMonto'", g.amount) +
+    "<button class='big good' data-act='gastoNuevoOk'>Confirmar gasto</button>" +
+    (g.aviso ? "<p class='muted' id='gastoNuevoAviso'>" + esc(g.aviso) + "</p>" : "") +
+    "</div>";
+}
+function leerNuevoGasto() {
+  if (!ui.gastoNuevo) return;
+  var sel = $("gastoNuevoLocal"), mon = $("gastoNuevoMonto");
+  if (sel) ui.gastoNuevo.storeId = sel.value;
+  if (mon) {
+    var digits = String(mon.value || "").split(",")[0].replace(/\D/g, "");
+    ui.gastoNuevo.amount = Number(digits) || 0;
+    if (document.activeElement === mon && digits) {
+      var formatted = money(ui.gastoNuevo.amount).slice(1);
+      if (mon.value !== formatted) mon.value = formatted;
+    }
+  }
+}
+function sumarGastoAlLocal(id, amount) {
+  var actual = localAmounts(id).total;
+  var rec = rememberLocal(id);
+  rec.total = actual + amount;
+  ui.edited[id] = Date.now();
+  save();
+}
+function confirmarNuevoGasto() {
+  leerNuevoGasto();
+  if (!ui.gastoNuevo) return;
+  if (!ui.gastoNuevo.storeId) { ui.gastoNuevo.aviso = "Elegí el local."; render(true); return; }
+  if (!(ui.gastoNuevo.amount > 0)) { ui.gastoNuevo.aviso = "Poné el monto."; render(true); return; }
+  sumarGastoAlLocal(ui.gastoNuevo.storeId, ui.gastoNuevo.amount);
+  ui.gastoNuevo = null;
+  showLocal(null);
+  ui.msg = "Gasto cargado.";
+  render(true);
+}
 function renderGastos() {
   var msg = ui.msg ? "<div class='card ok'><p>" + esc(ui.msg) + "</p></div>" : "";
+  if (ui.gastoNuevo) return renderNuevoGasto(msg);
   if (ui.local !== null) return renderLocal(ui.local, msg);
   var total = totalSpent(), rest = uncategorized(total), cats = allRubros().filter(function (c) { return spentBy(c) > 0; });
   var max = Math.max.apply(null, cats.map(spentBy).concat([rest, 1]));
@@ -1910,7 +1956,7 @@ function renderGastos() {
   cats.forEach(function (c) { h += bar(c, spentBy(c), unitsBy(c)); });
   if (rest > 0) h += bar("Sin categoría", rest);
   if (!total) h += "<p class='muted'>Elegí un local y anotá el gasto a mano, o cargá una foto si querés.</p>";
-  h += "</div>" + msg + "<div class='card'><h2>Cargar fotos</h2><label class='f' for='looseStore'>Local</label>" +
+  h += "</div>" + msg + "<button class='big' data-act='otroGastoNuevo'>Cargar otro gasto</button>" + "<div class='card'><h2>Cargar fotos</h2><label class='f' for='looseStore'>Local</label>" +
     "<select id='looseStore'><option value=''>Elegí el local</option>" + stores().map(function (s) { return "<option value='" + esc(s.id) + "'>" + esc(s.nombre) + "</option>"; }).join("") + "<option value='" + OTROS_GASTO + "'>Otros</option></select>" +
     "<button type='button' class='big quiet' data-act='gastoMano'>Anotar el gasto a mano</button>" +
     "<button type='button' class='big quiet' data-act='otrosGasto'>Anotar un gasto en Otros</button>" +
@@ -2587,7 +2633,8 @@ function render(forceGastos, fromGps) {
   var looseSel = $("looseStore") ? $("looseStore").value : "";
   var gastos = $("tab-gastos"), active = document.activeElement;
   // Si hay un desplegable de Gastos en uso, no se redibuja: el GPS redibuja seguido y cerraba la lista.
-  if (selectEnUso(gastos)) {
+  var escribiendoGasto = ui.gastoNuevo && active && gastos.contains(active) && (active.id === "gastoNuevoMonto" || active.id === "gastoNuevoLocal");
+  if (selectEnUso(gastos) || escribiendoGasto) {
     ui.gastosPendiente = true;
   } else if (forceGastos || ui.tab !== "gastos" || ui.local === null || !active || active.tagName !== "INPUT" || !gastos.contains(active)) {
     ui.gastosPendiente = false;
@@ -2917,6 +2964,9 @@ document.addEventListener("click", function (e) {
       rememberLocal(idMano); save(); showLocal(idMano); break;
     }
     case "otrosGasto": rememberLocal(OTROS_GASTO); save(); showLocal(OTROS_GASTO); break;
+    case "otroGastoNuevo": ui.gastoNuevo = { storeId: "", amount: 0, aviso: "" }; ui.msg = ""; render(true); $("panel").scrollTop = 0; break;
+    case "gastoNuevoCancelar": ui.gastoNuevo = null; render(true); break;
+    case "gastoNuevoOk": confirmarNuevoGasto(); break;
     case "visitNo": fichaCatsAviso = ""; $("sheet").hidden = true; break;
     case "retiro": openRetiroConfirm(id || ui.local); break;
     case "retiroOk": {
@@ -2953,6 +3003,7 @@ document.addEventListener("click", function (e) {
 });
 document.addEventListener("input", function (e) {
   var el = e.target;
+  if (ui.gastoNuevo && el && (el.id === "gastoNuevoMonto" || el.id === "gastoNuevoLocal")) leerNuevoGasto();
   if (ui.local && el.id === "receipt") editAmount(el);
   if (ui.local && el.hasAttribute && el.hasAttribute("data-item")) editItemAmount(el);
 });
@@ -2967,6 +3018,7 @@ document.addEventListener("input", function (e) {
 
 document.addEventListener("change", function (e) {
   var el = e.target;
+  if (ui.gastoNuevo && el && el.id === "gastoNuevoLocal") leerNuevoGasto();
   if (!ui.local || !el || !el.hasAttribute || !el.hasAttribute("data-item-cat")) return;
   var it = findItem(el.getAttribute("data-item-cat"));
   if (!it) return;
