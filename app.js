@@ -684,6 +684,20 @@ function elegirProxima(id) {
   saveProxima(id);
   recompute(true); drawMap(false); render(); paintDestBar();
 }
+
+function esGudaima(s) {
+  return /gudaima/i.test((s && s.nombre) || "");
+}
+// Gudaima queda al final: se retira el pedido cuando se vuelve.
+function dejarGudaimaParaLaVuelta(route, proxStore) {
+  if (!route || route.length < 2) return route;
+  var keep = [], tail = [];
+  route.forEach(function (s) {
+    if (esGudaima(s) && !(proxStore && s.id === proxStore.id)) tail.push(s);
+    else keep.push(s);
+  });
+  return keep.concat(tail);
+}
 function recompute(force) {
   var start = currentStart();
   var dest = destinoActivo();
@@ -695,12 +709,21 @@ function recompute(force) {
   if (dest && dest.modo === "solo") elig = [];
   var key = [start.src, start.id || "", elig.map(function (s) { return s.id + ":" + storeRank(s); }).join(","), priorityCats().join(","), ui.backToCar ? "car" : "", dest ? dest.id + ":" + dest.modo : "", prox || "", DATA.locales.length].join("|");
   cache.start = start;
-  var same = !force && key === ui.lastRouteKey && (cache.route.length || (dest && dest.modo === "solo"));
+  // El orden sigue la ubicación actual: si el GPS se movió unos 25 m, se vuelve a armar.
+  var moved = false;
+  if (start.src === "gps") {
+    if (!ui.lastRouteGps || euclid(ui.lastRouteGps, start) >= 25) moved = true;
+  } else {
+    ui.lastRouteGps = null;
+  }
+  var same = !force && !moved && key === ui.lastRouteKey && (cache.route.length || (dest && dest.modo === "solo"));
   if (!same) {
     ui.lastRouteKey = key;
     var rest = proxStore ? elig.filter(function (s) { return s.id !== proxStore.id; }) : elig;
     var planned = dest && dest.modo === "comprando" ? planByPriorityHasta(proxStore || start, rest, dest) : planByPriority(proxStore || start, rest);
     cache.route = proxStore && !(dest && dest.modo === "solo") ? [proxStore].concat(planned) : planned;
+    if (start.src === "gps") ui.lastRouteGps = { lat: start.lat, lng: start.lng };
+    cache.route = dejarGudaimaParaLaVuelta(cache.route, proxStore);
   } else {
     var ids = {};
     elig.forEach(function (s) { ids[s.id] = s; });
@@ -2427,7 +2450,7 @@ function renderLocales() {
     var i = cache.route.indexOf(s);
     var vst = stOf(s.id);
     var visitBtn = "<button type='button' class='small visit" + (vst === "visited" ? " on" : vst === "volver" ? " volver" : "") + "' data-act='visited' data-id='" + esc(s.id) + "'>" + esc(visitaLabel(s.id)) + "</button>";
-    h += "<div class='swipe'><button type='button' class='swipeDel' data-act='delStore' data-id='" + esc(s.id) + "'>Eliminar</button><div class='row swipeFront' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + etiquetaVende(s) + (i < 0 && sigueEnRuta(s.id) ? " · no hace falta" : "") + (s.manual ? " · agregado a mano" : s.extra ? " · sumado del buscador" : "") + "</span>" + (s.extra ? linksHtml(s.links && s.links.length ? s.links : (s.web ? resultLinks({ link: s.web }) : [])) : "") + "</div>" + visitBtn + "</div></div>";
+    h += "<div class='swipe'><button type='button' class='swipeDel' data-act='delStore' data-id='" + esc(s.id) + "'>Eliminar</button><div class='row swipeFront' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + etiquetaVende(s) + (i < 0 && sigueEnRuta(s.id) ? " · no hace falta" : "") + (s.manual ? " · agregado a mano" : s.extra ? " · sumado del buscador" : "") + (esGudaima(s) ? " · para la vuelta" : "") + "</span>" + (s.extra ? linksHtml(s.links && s.links.length ? s.links : (s.web ? resultLinks({ link: s.web }) : [])) : "") + "</div>" + visitBtn + "</div></div>";
   });
   h += "</div>";
   if (loadHidden().length) h += "<button class='big quiet' data-act='restoreStores'>Volver a mostrar los locales eliminados</button>";
