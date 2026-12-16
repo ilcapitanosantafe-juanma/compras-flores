@@ -334,7 +334,61 @@ function prioHtml() {
   cats.forEach(function (c, i) {
     h += "<button type='button' class='prioChip' data-cat='" + esc(c) + "' aria-label='" + esc(nombreCat(c)) + ", cambiar nombre'><span class='num'>" + (i + 1) + "</span>" + esc(nombreCat(c)) + "<span class='lapiz' aria-hidden='true'>✎</span></button>";
   });
-  return h + "</div></div>";
+  h += "</div><button type='button' class='small prioAdd' data-act='prioAdd'>+ Agregar categoría</button></div>";
+  return h;
+}
+
+// ---------- agregar una categoría desde la prioridad ----------
+var nuevaCat = null;
+// Misma lógica que "Agregar rubro" de la lista de compras: queda en S.catsAdded.
+function sumarCategoria(nombre) {
+  var c = String(nombre || "").trim().replace(/\s+/g, " ");
+  if (!c) return "Escribí el nombre de la categoría.";
+  if (allRubros().indexOf(c) >= 0 || nombreRepetido(c)) return "Ya hay una categoría con ese nombre.";
+  if (DATA.rubros.indexOf(c) < 0 && S.catsAdded.indexOf(c) < 0) S.catsAdded.push(c);
+  S.catsRemoved = S.catsRemoved.filter(function (x) { return x !== c; });
+  save();
+  return "";
+}
+function abrirNuevaCat() {
+  nuevaCat = { texto: "", msg: "" };
+  if (!(history.state && history.state.nuevaCat)) history.pushState({ nuevaCat: true }, "");
+  pintarNuevaCat(true);
+}
+function pintarNuevaCat(enfocar) {
+  if (!nuevaCat) return;
+  var sheet = $("sheet");
+  var h = "<div class='box' role='dialog' aria-modal='true' aria-label='Agregar categoría'><h2 style='margin:0 0 8px'>Agregar categoría</h2>";
+  h += "<form id='nuevaCatForm'><label class='f' for='nuevaCatNombre'>Nombre de la categoría</label>";
+  h += "<input id='nuevaCatNombre' type='text' maxlength='40' autocomplete='off' enterkeyhint='done' placeholder='Ej.: Camisas' value='" + esc(nuevaCat.texto) + "'>";
+  h += "<div id='nuevaCatError' role='alert' style='color:#a32020;margin-top:6px'>" + esc(nuevaCat.msg || "") + "</div>";
+  h += "<button class='big' type='submit'>Agregar</button></form>";
+  h += "<button class='big quiet' type='button' data-act='nuevaCatNo'>Cancelar</button></div>";
+  sheet.innerHTML = h;
+  sheet.hidden = false;
+  $("nuevaCatForm").onsubmit = function (e) { e.preventDefault(); guardarNuevaCat(); };
+  if (enfocar) $("nuevaCatNombre").focus();
+}
+function guardarNuevaCat() {
+  if (!nuevaCat) return;
+  var input = $("nuevaCatNombre");
+  var valor = (input && input.value) || "";
+  var err = (!valor.trim()) ? "Escribí el nombre de la categoría." : sumarCategoria(valor);
+  if (err) { nuevaCat.texto = valor; nuevaCat.msg = err; pintarNuevaCat(true); return; }
+  nuevaCat = null;
+  $("sheet").hidden = true;
+  if (history.state && history.state.nuevaCat) history.back();
+  refresh(); drawMap(false); render();
+}
+function cerrarNuevaCat() {
+  if (!nuevaCat) return false;
+  nuevaCat = null;
+  $("sheet").hidden = true;
+  return true;
+}
+function cancelarNuevaCat() {
+  if (!nuevaCat) return;
+  if (history.state && history.state.nuevaCat) history.back(); else cerrarNuevaCat();
 }
 
 // ---------- cambiar el nombre de una categoría ----------
@@ -1263,7 +1317,7 @@ function saveBuy() {
 }
 function backPending(id) { S.status[id] = { s: "pending", t: Date.now() }; save(); ui.msg = ""; refresh(); }
 function toggleCat(c, done) { S.catState[c] = { done: done, t: Date.now() }; save(); refresh(); }
-function addCat() { var el = $("newCat"); var c = (el.value || "").trim(); if (!c || allRubros().indexOf(c) >= 0 || nombreRepetido(c)) return; S.catsAdded.push(c); S.catsRemoved = S.catsRemoved.filter(function (x) { return x !== c; }); save(); el.value = ""; refresh(); }
+function addCat() { var el = $("newCat"); if (sumarCategoria(el.value || "")) return; el.value = ""; refresh(); }
 function delCat(c) { S.catsAdded = S.catsAdded.filter(function (x) { return x !== c; }); if (S.catsRemoved.indexOf(c) < 0) S.catsRemoved.push(c); save(); refresh(); }
 function delPurchase(id) {
   var rs = remFor(id);
@@ -2170,6 +2224,7 @@ function showLocal(id) {
 
 window.addEventListener("popstate", function () {
   if (cerrarRenombrar()) { if (ui.local !== null) pushLocal(); return; }
+  if (cerrarNuevaCat()) { if (ui.local !== null) pushLocal(); return; }
   if (R.mark) { closeMark(); if (ui.local !== null) pushLocal(); return; }
   if (ui.local === null) return;
   if (R.view) { closeViewer(); pushLocal(); return; }
@@ -2679,6 +2734,8 @@ document.addEventListener("click", function (e) {
     case "nuevoGuardar": terminarNuevoLocal(); break;
     case "nuevoCancelar": nuevoLocal = null; $("sheet").hidden = true; break;
     case "renNo": cancelarRenombrar(); break;
+    case "prioAdd": abrirNuevaCat(); break;
+    case "nuevaCatNo": cancelarNuevaCat(); break;
     case "delStore": e.stopPropagation(); deleteStore(id); break;
     case "visited": e.stopPropagation(); openVisita(id); break;
     case "visitSet": {

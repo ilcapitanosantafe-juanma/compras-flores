@@ -174,3 +174,5 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 .chatSend{background:#1f4fa3;color:#fff}
 
 .prioChip .lapiz{font-size:13px;opacity:.55;margin-left:2px}
+
+.prioAdd{display:block;margin-top:12px;min-height:48px;font-size:16px;font-weight:600;border-style:dashed}
