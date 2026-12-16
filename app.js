@@ -275,7 +275,7 @@ function currentStart() {
   var last = null;
   Object.keys(S.status).forEach(function (id) { var st = S.status[id]; if (st.s !== "pending" && (!last || st.t > last.t) && storeById(id)) last = { id: id, t: st.t }; });
   var best = null;
-  if (last) { var ls = storeById(last.id); best = { lat: ls.lat, lng: ls.lng, t: last.t, src: "local", id: ls.id }; }
+  if (last) { var ls = storeById(last.id); if (tienePunto(ls)) best = { lat: ls.lat, lng: ls.lng, t: last.t, src: "local", id: ls.id }; }
   if (S.manualPos && (!best || S.manualPos.t >= best.t)) best = { lat: S.manualPos.lat, lng: S.manualPos.lng, t: S.manualPos.t, src: "local", id: S.manualPos.id };
   void cand;
   if (best) return best;
@@ -324,6 +324,9 @@ function orderedStores() {
   rest.sort(function (a, b) {
     var d = storeRank(a) - storeRank(b);
     if (d) return d;
+    if (!tienePunto(a) && !tienePunto(b)) return 0;
+    if (!tienePunto(a)) return 1;
+    if (!tienePunto(b)) return -1;
     return euclid(start, a) - euclid(start, b);
   });
   return route.concat(rest);
@@ -684,11 +687,11 @@ function elegirProxima(id) {
 function recompute(force) {
   var start = currentStart();
   var dest = destinoActivo();
-  var elig = stores().filter(function (s) { return sigueEnRuta(s.id) && lookingFor(s).length > 0; });
+  var elig = stores().filter(function (s) { return tienePunto(s) && sigueEnRuta(s.id) && lookingFor(s).length > 0; });
   var prox = proximaId();
   var proxStore = prox ? stores().filter(function (s) { return s.id === prox; })[0] : null;
   if (proxStore && stOf(prox) === "visited") { saveProxima(null); proxStore = null; prox = ""; }
-  if (proxStore && elig.indexOf(proxStore) < 0 && stOf(prox) !== "visited") elig = elig.concat([proxStore]);
+  if (proxStore && tienePunto(proxStore) && elig.indexOf(proxStore) < 0 && stOf(prox) !== "visited") elig = elig.concat([proxStore]);
   if (dest && dest.modo === "solo") elig = [];
   var key = [start.src, start.id || "", elig.map(function (s) { return s.id + ":" + storeRank(s); }).join(","), priorityCats().join(","), ui.backToCar ? "car" : "", dest ? dest.id + ":" + dest.modo : "", prox || "", DATA.locales.length].join("|");
   cache.start = start;
@@ -744,6 +747,7 @@ function drawMap(fit) {
   var n = 0;
   var order = cache.route.concat(stores().filter(function (s) { return cache.route.indexOf(s) < 0; }));
   order.forEach(function (s) {
+    if (!tienePunto(s)) return;
     var inRoute = cache.route.indexOf(s) >= 0;
     n++;
     var sel = f && f.id === s.id;
@@ -813,7 +817,7 @@ function updateMeMarker() {
     else map.setView(ll, map.getZoom(), { animate: false });
   }
 }
-function flyTo(s) { map.setView([s.lat, s.lng], Math.max(map.getZoom(), 17), { animate: true }); }
+function flyTo(s) { if (!tienePunto(s)) return; map.setView([s.lat, s.lng], Math.max(map.getZoom(), 17), { animate: true }); }
 
 // ---------- GPS ----------
 function startGps() {
@@ -1539,28 +1543,47 @@ function linksHtml(links) {
     return "<p><a class='lnk' href='" + esc(l.url) + "' target='_blank' rel='noopener'>" + esc(linkLabel(l.kind)) + "</a></p>";
   }).join("");
 }
+function tienePunto(s) {
+  return !!(s && s.lat !== null && s.lng !== null && isFinite(s.lat) && isFinite(s.lng));
+}
+function direccionCorta(dir) {
+  return String(dir || "").split(",")[0].trim();
+}
+function buscarPunto(q) {
+  return fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ar&q=" + encodeURIComponent(q + ", Ciudad Autónoma de Buenos Aires"), { headers: { "Accept-Language": "es" } })
+    .then(function (x) { return x.json(); })
+    .then(function (a) {
+      var p = a && a[0] ? { lat: Number(a[0].lat), lng: Number(a[0].lon) } : null;
+      if (!p || !isFinite(p.lat) || !isFinite(p.lng) || euclid(p, parking()) > 6000) return null;
+      return p;
+    });
+}
 function addResultToRoute(jobId, i) {
   var job = B.jobs.filter(function (j) { return j.id === jobId; })[0]; if (!job) return;
   var r = job.resultados[i]; if (!r) return;
   var cats = (B.pick && B.pick.cats && B.pick.cats.length) ? B.pick.cats.slice() : catsForResult(r);
   rememberCats(cats);
   B.pick = null;
-  function put(lat, lng) {
+  function put(lat, lng, sinMapa) {
     var id = "x-" + safeName(r.nombre).toLowerCase() + "-" + Date.now().toString(36);
     var s = { id: id, nombre: r.nombre, direccion: r.direccion || "", lat: lat, lng: lng, vende: cats, nota: [r.vende, r.precio ? "Precio: " + r.precio : "", r.minimo ? "Mínimo: " + r.minimo : ""].filter(Boolean).join(" · "), web: r.link || "", links: resultLinks(r), extra: true };
     var l = loadExtra(); l.push(s); saveExtra(l); DATA.locales.push(s);
     r.agregado = id; bSave();
-    B.msg = "Sumé " + r.nombre + " al recorrido (" + bCatText(cats) + ")."; refresh(); drawMap(false);
+    B.msg = sinMapa ? ("Sumé " + r.nombre + " a la lista. No lo pude ubicar en el mapa.") : ("Sumé " + r.nombre + " al recorrido (" + bCatText(cats) + ").");
+    refresh(); drawMap(false);
   }
   if (isFinite(r.lat) && isFinite(r.lng) && r.lat !== null && r.lng !== null) { put(Number(r.lat), Number(r.lng)); return; }
-  if (!r.direccion) { B.msg = "No tiene dirección: no lo puedo poner en el mapa."; render(); return; }
+  if (!r.direccion) { put(null, null, true); return; }
   B.msg = "Buscando la dirección en el mapa…"; render();
-  fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ar&q=" + encodeURIComponent(r.direccion + ", Ciudad Autónoma de Buenos Aires"), { headers: { "Accept-Language": "es" } })
-    .then(function (x) { return x.json(); }).then(function (a) {
-      var p = a && a[0] ? { lat: Number(a[0].lat), lng: Number(a[0].lon) } : null;
-      if (!p || !isFinite(p.lat) || euclid(p, parking()) > 6000) { B.msg = "No encontré " + r.direccion + " cerca de Flores. Queda solo en la lista."; render(); return; }
-      put(p.lat, p.lng);
-    }, function () { B.msg = "No pude ubicar la dirección (sin conexión)."; render(); });
+  buscarPunto(r.direccion).then(function (p) {
+    if (p) { put(p.lat, p.lng); return; }
+    var corta = direccionCorta(r.direccion);
+    if (!corta || corta === String(r.direccion).trim()) { put(null, null, true); return; }
+    return buscarPunto(corta).then(function (p2) {
+      if (p2) put(p2.lat, p2.lng);
+      else put(null, null, true);
+    });
+  }, function () { put(null, null, true); });
 }
 function deleteStore(id) {
   var s = storeById(id);
