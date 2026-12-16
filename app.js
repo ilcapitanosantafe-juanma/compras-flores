@@ -271,6 +271,7 @@ function loadPriority() { try { return JSON.parse(localStorage.getItem(PKEY) || 
 function savePriority(l) { try { localStorage.setItem(PKEY, JSON.stringify(l)); } catch (e) {} }
 function priorityCats() {
   var all = allRubros().slice();
+  if (listaMeli()) all = all.filter(function (c) { return c !== "Otros" || rubros().indexOf("Otros") >= 0; });
   var saved = loadPriority().filter(function (c) { return all.indexOf(c) >= 0; });
   all.forEach(function (c) { if (saved.indexOf(c) < 0) saved.push(c); });
   return saved;
@@ -895,7 +896,7 @@ function gastoKey(c) {
 function gastoCats() {
   var seen = Object.create(null);
   seen.remito = true;
-  return allRubros().concat(S.catsGastos).filter(function (c) {
+  return allRubros().concat(S.catsGastos).concat(["Otros"]).filter(function (c) {
     var key = gastoKey(c);
     if (!key || seen[key]) return false;
     seen[key] = true;
