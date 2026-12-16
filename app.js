@@ -2104,13 +2104,98 @@ window.addEventListener("popstate", function () {
   if (R.view) { closeViewer(); pushLocal(); return; }
   showLocal(null);
 });
+
+var nuevoLocal = null;
+function leerNuevoLocal() {
+  if (!nuevoLocal) return;
+  var n = $("nuevoNombre"), d = $("nuevoDir");
+  if (n) nuevoLocal.nombre = n.value;
+  if (d) nuevoLocal.direccion = d.value;
+}
+function pintarNuevoLocal() {
+  if (!nuevoLocal) return;
+  var cats = rubros();
+  var h = "<div class='box' role='dialog' aria-modal='true' aria-label='Agregar un local que vi'><h2 style='margin:0 0 8px'>Agregar un local que vi</h2>";
+  h += "<label class='f' for='nuevoNombre'>Nombre del local</label><input id='nuevoNombre' type='text' placeholder='Nombre' value='" + esc(nuevoLocal.nombre || "") + "'>";
+  h += "<button type='button' class='big" + (nuevoLocal.aqui ? "" : " quiet") + "' data-act='nuevoAqui'>" + (nuevoLocal.aqui ? "✓ " : "") + "Usar mi ubicación actual</button>";
+  h += "<label class='f' for='nuevoDir'>O escribí la dirección</label><input id='nuevoDir' type='text' placeholder='Calle y número' value='" + esc(nuevoLocal.direccion || "") + "'>";
+  h += "<p><b>¿Qué vende?</b></p><p class='muted'>Podés marcarlo ahora o después, tocando el local.</p><div class='bcats'>";
+  cats.forEach(function (c) {
+    var on = nuevoLocal.cats.indexOf(c) >= 0;
+    h += "<button type='button' class='small" + (on ? " selon" : "") + "' data-act='nuevoCat' data-c='" + esc(c) + "'>" + (on ? "✓ " : "") + esc(c) + "</button>";
+  });
+  h += "</div>";
+  if (nuevoLocal.msg) h += "<p class='muted'>" + esc(nuevoLocal.msg) + "</p>";
+  h += "<button class='big' data-act='nuevoGuardar'>Guardar local</button>";
+  h += "<button class='big quiet' data-act='nuevoCancelar'>Cancelar</button></div>";
+  var sheet = $("sheet");
+  sheet.innerHTML = h;
+  sheet.hidden = false;
+}
+function abrirNuevoLocal() {
+  nuevoLocal = { nombre: "", direccion: "", aqui: true, cats: [], msg: "" };
+  pintarNuevoLocal();
+}
+function guardarNuevoLocal(lat, lng, direccion) {
+  var nombre = (nuevoLocal.nombre || "").trim();
+  var cats = nuevoLocal.cats.slice();
+  var vende = cats.length ? cats : (listaMeli() ? ["Otros"] : rubros().slice());
+  var id = "m-" + safeName(nombre).toLowerCase() + "-" + Date.now().toString(36);
+  var s = { id: id, nombre: nombre, direccion: direccion || "", lat: lat, lng: lng, vende: vende, nota: "", web: "", links: [], extra: true, manual: true };
+  var l = loadExtra(); l.push(s); saveExtra(l); DATA.locales.push(s);
+  if (listaMeli() && cats.length) {
+    var m = loadVendeMap(); m[id] = cats.slice(); saveVendeMap(m);
+  }
+  nuevoLocal = null;
+  $("sheet").hidden = true;
+  ui.tab = "locales";
+  refresh(); drawMap(false); showTab();
+}
+function terminarNuevoLocal() {
+  if (!nuevoLocal) return;
+  leerNuevoLocal();
+  var nombre = (nuevoLocal.nombre || "").trim();
+  if (!nombre) { nuevoLocal.msg = "Poné el nombre del local."; pintarNuevoLocal(); return; }
+  var dir = (nuevoLocal.direccion || "").trim();
+  if (!nuevoLocal.aqui && !dir) { nuevoLocal.msg = "Usá tu ubicación o escribí la dirección."; pintarNuevoLocal(); return; }
+  if (nuevoLocal.aqui) {
+    function conPos(lat, lng) {
+      nuevoLocal.msg = "Buscando la calle…"; pintarNuevoLocal();
+      fetch("https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&lat=" + lat + "&lon=" + lng, { headers: { "Accept-Language": "es" } })
+        .then(function (x) { return x.json(); }).then(function (x) {
+          var calle = x ? dirNombre(x) : "";
+          guardarNuevoLocal(lat, lng, calle || "Donde lo vi");
+        }, function () { guardarNuevoLocal(lat, lng, "Donde lo vi"); });
+    }
+    if (ui.gps && isFinite(ui.gps.lat) && isFinite(ui.gps.lng)) { conPos(ui.gps.lat, ui.gps.lng); return; }
+    if (!navigator.geolocation) { nuevoLocal.msg = "No tengo tu ubicación. Escribí la dirección."; nuevoLocal.aqui = false; pintarNuevoLocal(); return; }
+    nuevoLocal.msg = "Buscando tu ubicación…"; pintarNuevoLocal();
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      conPos(pos.coords.latitude, pos.coords.longitude);
+    }, function () {
+      if (!nuevoLocal) return;
+      nuevoLocal.msg = "No pude leer tu ubicación. Escribí la dirección.";
+      nuevoLocal.aqui = false; pintarNuevoLocal();
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 });
+    return;
+  }
+  nuevoLocal.msg = "Buscando la dirección en el mapa…"; pintarNuevoLocal();
+  fetch("https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=1&countrycodes=ar&q=" + encodeURIComponent(dir + ", Ciudad Autónoma de Buenos Aires"), { headers: { "Accept-Language": "es" } })
+    .then(function (x) { return x.json(); }).then(function (a) {
+      if (!nuevoLocal) return;
+      var p = a && a[0] ? { lat: Number(a[0].lat), lng: Number(a[0].lon) } : null;
+      if (!p || !isFinite(p.lat) || euclid(p, parking()) > 6000) { nuevoLocal.msg = "No encontré esa dirección cerca de Flores."; pintarNuevoLocal(); return; }
+      guardarNuevoLocal(p.lat, p.lng, dir);
+    }, function () { if (!nuevoLocal) return; nuevoLocal.msg = "No pude ubicar la dirección (sin conexión)."; pintarNuevoLocal(); });
+}
+
 function renderLocales() {
-  var h = prioHtml() + "<div class='card'><h2>Todos los locales (" + stores().length + ")</h2>";
+  var h = prioHtml() + "<button class='big' data-act='nuevoLocal'>Agregar un local que vi</button><div class='card'><h2>Todos los locales (" + stores().length + ")</h2>";
   orderedStores().forEach(function (s) {
     var i = cache.route.indexOf(s);
     var vst = stOf(s.id);
     var visitBtn = "<button type='button' class='small visit" + (vst === "visited" ? " on" : vst === "volver" ? " volver" : "") + "' data-act='visited' data-id='" + esc(s.id) + "'>" + esc(visitaLabel(s.id)) + "</button>";
-    h += "<div class='swipe'><button type='button' class='swipeDel' data-act='delStore' data-id='" + esc(s.id) + "'>Eliminar</button><div class='row swipeFront' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + etiquetaVende(s) + (i < 0 && sigueEnRuta(s.id) ? " · no hace falta" : "") + (s.extra ? " · sumado del buscador" : "") + "</span>" + (s.extra ? linksHtml(s.links && s.links.length ? s.links : (s.web ? resultLinks({ link: s.web }) : [])) : "") + "</div>" + visitBtn + "</div></div>";
+    h += "<div class='swipe'><button type='button' class='swipeDel' data-act='delStore' data-id='" + esc(s.id) + "'>Eliminar</button><div class='row swipeFront' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + etiquetaVende(s) + (i < 0 && sigueEnRuta(s.id) ? " · no hace falta" : "") + (s.manual ? " · agregado a mano" : s.extra ? " · sumado del buscador" : "") + "</span>" + (s.extra ? linksHtml(s.links && s.links.length ? s.links : (s.web ? resultLinks({ link: s.web }) : [])) : "") + "</div>" + visitBtn + "</div></div>";
   });
   h += "</div>";
   if (loadHidden().length) h += "<button class='big quiet' data-act='restoreStores'>Volver a mostrar los locales eliminados</button>";
@@ -2509,6 +2594,18 @@ document.addEventListener("click", function (e) {
     case "bPickNo": B.pick = null; render(); break;
     case "bDelJob": B.jobs = B.jobs.filter(function (j) { return j.id !== id; }); bSave(); render(); break;
     case "xDel": e.stopPropagation(); removeExtra(id); break;
+    case "nuevoLocal": abrirNuevoLocal(); break;
+    case "nuevoAqui": leerNuevoLocal(); if (nuevoLocal) { nuevoLocal.aqui = true; nuevoLocal.msg = ""; pintarNuevoLocal(); } break;
+    case "nuevoCat":
+      leerNuevoLocal();
+      if (nuevoLocal) {
+        var nc = el.getAttribute("data-c"), ni = nuevoLocal.cats.indexOf(nc);
+        if (ni >= 0) nuevoLocal.cats.splice(ni, 1); else nuevoLocal.cats.push(nc);
+        pintarNuevoLocal();
+      }
+      break;
+    case "nuevoGuardar": terminarNuevoLocal(); break;
+    case "nuevoCancelar": nuevoLocal = null; $("sheet").hidden = true; break;
     case "delStore": e.stopPropagation(); deleteStore(id); break;
     case "visited": e.stopPropagation(); openVisita(id); break;
     case "visitSet": {
@@ -2577,6 +2674,13 @@ document.addEventListener("input", function (e) {
 });
 document.addEventListener("input", function (e) { var t = e.target; if (t && t.id === "bNota") B.nota = t.value; else if (t && t.id === "bCodigo") B.codigoTmp = t.value; });
 document.addEventListener("focusout", function (e) { var t = e.target; if (t && /^b(Nota|Codigo)$/.test(t.id || "")) setTimeout(function () { var a = document.activeElement; if (!(a && /^b(Nota|Codigo)$/.test(a.id || ""))) render(); }, 700); });
+document.addEventListener("input", function (e) {
+  if (!nuevoLocal || !e.target) return;
+  if (e.target.id === "nuevoDir" && e.target.value.trim()) nuevoLocal.aqui = false;
+  if (e.target.id === "nuevoNombre") nuevoLocal.nombre = e.target.value;
+  if (e.target.id === "nuevoDir") nuevoLocal.direccion = e.target.value;
+});
+
 document.addEventListener("change", function (e) {
   var el = e.target;
   if (!ui.local || !el || !el.hasAttribute || !el.hasAttribute("data-item-cat")) return;
