@@ -11,7 +11,7 @@ var ui = {
 var cache = { route: [], legs: [], navLegs: [], start: null, startSrc: "parking" };
 
 // ---------- almacenamiento ----------
-function emptyState() { return { purchases: [], gastosLocal: {}, status: {}, catState: {}, catsAdded: [], catsGastos: [], catsRemoved: [], manualPos: null }; }
+function emptyState() { return { purchases: [], gastosLocal: {}, status: {}, catState: {}, catsAdded: [], catsGastos: [], catsRemoved: [], manualPos: null, cargasGasto: [] }; }
 function load() {
   try { var raw = localStorage.getItem(KEY); if (raw) { var o = JSON.parse(raw); var e = emptyState(); for (var k in e) if (o[k] === undefined) o[k] = e[k]; return o; } } catch (err) {}
   return emptyState();
@@ -1997,6 +1997,65 @@ function renderLista() {
   return h;
 }
 
+function horaCorta(t) {
+  if (!t) return "";
+  var d = new Date(t), hoy = new Date();
+  var hm = d.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return d.toDateString() === hoy.toDateString() ? hm : d.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit" }) + " " + hm;
+}
+// Líneas de «Cargar otro gasto» que todavía cuadran con el total del local.
+// Se sigue la cadena hacia atrás desde el total actual: cada carga vale solo si el local
+// terminó con el monto que dejó esa carga y empezó con el monto que dejó la anterior.
+// Si después se editó el total del remito, la cadena se corta y no se muestran cargas que ya no cuadran.
+function cargasVigentes(id, totalActual) {
+  var lista = (Array.isArray(S.cargasGasto) ? S.cargasGasto : []).filter(function (c) { return c && c.storeId === id && c.amount > 0; });
+  lista.sort(function (a, b) { return (a.t || 0) - (b.t || 0); });
+  var out = [], esperado = totalActual;
+  for (var i = lista.length - 1; i >= 0; i--) {
+    var c = lista[i];
+    if (c.despues !== esperado || c.antes !== c.despues - c.amount) break;
+    out.unshift(c);
+    esperado = c.antes;
+  }
+  return out;
+}
+function renderDetalleTotal() {
+  var total = totalSpent(), ids = expenseIds(false).filter(function (id) { return localAmounts(id).total > 0; });
+  var h = "<button class='small' data-act='detalleBack'>‹ Volver a Gastos</button>" +
+    "<div class='card'><h2>Detalle de gastos</h2><div class='muted'>Total gastado</div><div class='gTotal'>" + money(total) + "</div>" +
+    (ids.length ? "<p class='muted'>" + (ids.length === 1 ? "1 local con gasto" : ids.length + " locales con gasto") + ". El último anotado va arriba. Tocá un local para abrirlo.</p>" : "<p class='muted'>Todavía no hay gastos anotados.</p>") + "</div>";
+  var suma = 0;
+  if (ids.length) {
+    h += "<div class='card'>";
+    ids.forEach(function (id) {
+      var a = localAmounts(id);
+      suma += a.total;
+      var subs = "";
+      var items = S.purchases.filter(function (p) { return p.storeId === id && p.amount > 0; }).sort(function (x, y) { return (y.t || 0) - (x.t || 0); });
+      items.forEach(function (p) {
+        subs += "<div class='gCat detSub'><span>" + esc(p.cat ? nombreCat(p.cat) : "Sin categoría") + (p.t ? " <span class='muted detHora'>" + esc(horaCorta(p.t)) + "</span>" : "") + "</span><b>" + money(p.amount) + "</b></div>";
+      });
+      var resto = a.total - a.sum;
+      if (resto > 0) {
+        var cargas = cargasVigentes(id, a.receipt || 0), sumaC = cargas.reduce(function (x, c) { return x + c.amount; }, 0);
+        // Las cargas solo se muestran una por una si entran en lo que no está repartido por categoría.
+        if (cargas.length && sumaC <= resto) {
+          var antes = resto - sumaC;
+          if (antes > 0) subs += "<div class='gCat detSub muted'><span>" + (cargas.length || items.length ? "Anotado antes" : "Sin categoría") + "</span><b>" + money(antes) + "</b></div>";
+          cargas.slice().reverse().forEach(function (c) {
+            subs += "<div class='gCat detSub'><span>Carga con «Cargar otro gasto»" + (c.t ? " <span class='muted detHora'>" + esc(horaCorta(c.t)) + "</span>" : "") + "</span><b>" + money(c.amount) + "</b></div>";
+          });
+        } else if (items.length) {
+          // Si todo el local está sin categoría, la fila del local ya muestra ese monto: no se repite.
+          subs += "<div class='gCat detSub muted'><span>Sin categoría</span><b>" + money(resto) + "</b></div>";
+        }
+      }
+      h += "<div class='detBlock'><button class='row gLocal detLocal' data-act='localDesdeDetalle' data-id='" + esc(id) + "'><b>" + esc(localName(id)) + "</b><span class='detMonto'>" + money(a.total) + "</span><span>›</span></button>" + subs + "</div>";
+    });
+    h += "<div class='gCat detSuma'><span><b>Suma de los locales</b></span><b>" + money(suma) + "</b></div></div>";
+  }
+  return h;
+}
 function renderNuevoGasto(msg) {
   var g = ui.gastoNuevo || { storeId: "", amount: 0, aviso: "" };
   var opts = "<option value=''>Elegí el local</option>" + stores().map(function (s) {
@@ -2027,7 +2086,12 @@ function sumarGastoAlLocal(id, amount) {
   var actual = localAmounts(id).total;
   var rec = rememberLocal(id);
   rec.total = actual + amount;
-  ui.edited[id] = Date.now();
+  var t = Date.now();
+  rec.t = t;
+  ui.edited[id] = t;
+  // Cada carga de «Cargar otro gasto» queda como línea aparte, con el total que tenía el local antes.
+  if (!Array.isArray(S.cargasGasto)) S.cargasGasto = [];
+  S.cargasGasto.push({ storeId: id, amount: amount, t: t, antes: actual, despues: rec.total });
   save();
 }
 function confirmarNuevoGasto() {
@@ -2045,9 +2109,10 @@ function renderGastos() {
   var msg = ui.msg ? "<div class='card ok'><p>" + esc(ui.msg) + "</p></div>" : "";
   if (ui.gastoNuevo) return renderNuevoGasto(msg);
   if (ui.local !== null) return renderLocal(ui.local, msg);
+  if (ui.detalleTotal) return renderDetalleTotal();
   var total = totalSpent(), rest = uncategorized(total), cats = allRubros().filter(function (c) { return spentBy(c) > 0; });
   var max = Math.max.apply(null, cats.map(spentBy).concat([rest, 1]));
-  var h = "<div class='card'><h2>Total gastado</h2><div class='gTotal'>" + money(total) + "</div>";
+  var h = "<div class='card totalCard' data-act='detalleTotal' role='button' tabindex='0' aria-label='Ver detalle de todos los gastos'><div class='totalHead'><h2>Total gastado</h2><span class='verDet'>Ver detalle ›</span></div><div class='gTotal'>" + money(total) + "</div>";
   function bar(c, amount, qty) {
     return "<div style='margin-top:10px'><b>" + esc(nombreCat(c)) + "</b> · " + money(amount) + unitsLabel(qty) +
       "<div class='bar' style='width:" + Math.max(3, Math.round(100 * amount / max)) + "%'></div></div>";
@@ -2245,7 +2310,7 @@ function refreshPhones() {
 }
 function renderLocal(id, msg) {
   var a = localAmounts(id);
-  var h = "<button class='small' data-act='gBack'>‹ Volver a Gastos</button><div class='card'><h2>" + esc(localName(id)) + "</h2>" +
+  var h = "<button class='small' data-act='gBack'>" + (ui.desdeDetalle && ui.detalleTotal ? "‹ Volver al detalle" : "‹ Volver a Gastos") + "</button><div class='card'><h2>" + esc(localName(id)) + "</h2>" +
     (id ? "<div class='gTotal' id='localTotal'>" + money(a.total) + "</div><div id='localCats'>" + localCatsHtml(a) + "</div>" : "") + "</div>" + msg +
     "<div class='card'><h2>Fotos</h2>" + localThumbs(id);
   if (!id) return h + "</div>";
@@ -2331,7 +2396,7 @@ function editItemAmount(el) {
 function setAmount(id, cat, amount) {
   var rec = rememberLocal(id), first, t = Date.now();
   ui.edited[id] = t;
-  if (cat === null) rec.total = amount || null;
+  if (cat === null) { rec.total = amount || null; rec.t = t; }
   else {
     S.purchases = S.purchases.filter(function (p) {
       if (p.storeId !== id || p.cat !== cat) return true;
@@ -2375,6 +2440,8 @@ function pushLocal() {
 }
 function showLocal(id) {
   ui.local = id; ui.msg = "";
+  if (id === null) { ui.detalleTotal = false; ui.desdeDetalle = false; }
+  else if (!ui.desdeDetalle) ui.detalleTotal = false;
   if (id !== null) pushLocal();
   render(true); $("panel").scrollTop = 0;
 }
@@ -2507,8 +2574,9 @@ window.addEventListener("popstate", function () {
   if (cerrarRenombrar()) { if (ui.local !== null) pushLocal(); return; }
   if (cerrarNuevaCat()) { if (ui.local !== null) pushLocal(); return; }
   if (R.mark) { closeMark(); if (ui.local !== null) pushLocal(); return; }
-  if (ui.local === null) return;
+  if (ui.local === null) { if (ui.detalleTotal) { ui.detalleTotal = false; render(true); $("panel").scrollTop = 0; } return; }
   if (R.view) { closeViewer(); pushLocal(); return; }
+  if (ui.desdeDetalle && ui.detalleTotal) { ui.local = null; ui.desdeDetalle = false; render(true); $("panel").scrollTop = 0; return; }
   showLocal(null);
 });
 
@@ -2853,6 +2921,7 @@ document.addEventListener("click", function (e) {
   if (!el || el === document) return;
   var tab = el.getAttribute("data-tab");
   if (tab && ui.local !== null) { ui.local = null; ui.msg = ""; $("panel").scrollTop = 0; }
+  if (tab) { ui.detalleTotal = false; ui.desdeDetalle = false; }
   if (tab) { ui.tab = tab; ui.msg = tab === "gastos" ? ui.msg : ""; showTab(); return; }
   var act = el.getAttribute("data-act"), id = el.getAttribute("data-id");
   if (el.tagName === "INPUT" && act !== "cat") return;
@@ -2932,8 +3001,20 @@ document.addEventListener("click", function (e) {
     case "delcat": delCat(el.getAttribute("data-c")); break;
     case "cat": toggleCat(el.getAttribute("data-c"), el.checked); break;
     case "delbuy": delPurchase(id); break;
-    case "local": showLocal(id); break;
-    case "gBack": showLocal(null); break;
+    case "local": ui.desdeDetalle = false; showLocal(id); break;
+    case "gBack":
+      if (ui.desdeDetalle && ui.detalleTotal && history.state && history.state.local) { history.back(); break; }
+      if (ui.desdeDetalle && ui.detalleTotal) { ui.local = null; ui.desdeDetalle = false; render(true); $("panel").scrollTop = 0; break; }
+      showLocal(null); break;
+    case "detalleTotal":
+      ui.detalleTotal = true; ui.desdeDetalle = false; ui.msg = "";
+      if (!(history.state && history.state.detalleTotal)) history.pushState({ detalleTotal: true }, "");
+      render(true); $("panel").scrollTop = 0; break;
+    case "detalleBack":
+      if (history.state && history.state.detalleTotal) { history.back(); break; }
+      ui.detalleTotal = false; render(true); $("panel").scrollTop = 0; break;
+    case "localDesdeDetalle":
+      ui.desdeDetalle = true; showLocal(id); break;
     case "itemAdd": localItems(ui.local).push({ key: newId(), pid: null, cat: "", amount: 0 }); render(true); break;
     case "itemDel": {
       var key = el.getAttribute("data-key"), list = localItems(ui.local), gone = null;
