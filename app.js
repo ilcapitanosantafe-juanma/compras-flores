@@ -172,6 +172,46 @@ function vendeParaRuta(s) {
   if (listaMeli() && (!v.length || (v.length === 1 && v[0] === "Otros"))) return rubros().slice();
   return v;
 }
+var VENDEKEY = "compras-flores-meli-vende-v1";
+function loadVendeMap() { try { var o = JSON.parse(localStorage.getItem(VENDEKEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch (e) { return {}; } }
+function saveVendeMap(m) { try { localStorage.setItem(VENDEKEY, JSON.stringify(m)); } catch (e) {} }
+function applyVendeMap() {
+  if (!listaMeli() || !DATA || !DATA.locales) return;
+  var m = loadVendeMap();
+  DATA.locales.forEach(function (s) { if (Array.isArray(m[s.id])) s.vende = m[s.id].slice(); });
+}
+function marcadoVende(s) {
+  var v = s.vende || [];
+  return !( !v.length || (v.length === 1 && v[0] === "Otros") );
+}
+function vendeEditorHtml(s) {
+  if (!listaMeli()) return "";
+  var cats = rubros();
+  var actuales = marcadoVende(s) ? (s.vende || []) : [];
+  var h = "<p><b>¿Qué vende este proveedor?</b></p><p class='muted'>Marcá lo que vende. Así la prioridad puede ordenar la lista.</p><div class='bcats'>";
+  cats.forEach(function (c) {
+    var on = actuales.indexOf(c) >= 0;
+    h += "<button type='button' class='small" + (on ? " selon" : "") + "' data-act='meliVende' data-id='" + esc(s.id) + "' data-c='" + esc(c) + "'>" + (on ? "✓ " : "") + esc(c) + "</button>";
+  });
+  return h + "</div>";
+}
+function toggleMeliVende(id, cat) {
+  var s = storeById(id); if (!s || !listaMeli()) return;
+  var actuales = marcadoVende(s) ? (s.vende || []).slice() : [];
+  var i = actuales.indexOf(cat);
+  if (i >= 0) actuales.splice(i, 1); else actuales.push(cat);
+  var m = loadVendeMap();
+  if (!actuales.length) { delete m[s.id]; s.vende = ["Otros"]; }
+  else { m[s.id] = actuales; s.vende = actuales.slice(); }
+  saveVendeMap(m);
+  if (s.extra) {
+    var ex = loadExtra();
+    ex.forEach(function (e) { if (e.id === s.id) e.vende = s.vende.slice(); });
+    saveExtra(ex);
+  }
+  recompute(true); drawMap(false); render();
+  openStoreDetail(id);
+}
 function lookingFor(s) { var m = missing(); return vendeParaRuta(s).filter(function (c) { return m.indexOf(c) >= 0; }); }
 function spentBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.amount; }, 0); }
 function unitsBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.qty; }, 0); }
@@ -239,6 +279,7 @@ function catRank(c) {
 }
 function storeRank(s) {
   var best = 999;
+  if (listaMeli() && !marcadoVende(s)) return 999;
   vendeParaRuta(s).forEach(function (c) { var r = catRank(c); if (r < best) best = r; });
   return best;
 }
@@ -1515,7 +1556,8 @@ function openStoreDetail(id) {
   var sheet = $("sheet");
   sheet.innerHTML = "<div class='box' role='dialog' aria-modal='true' aria-label='" + esc(s.nombre) + "'><h2 style='margin:0 0 8px'>" + esc(s.nombre) + "</h2>" +
     (s.direccion ? "<p>" + esc(s.direccion) + "</p>" : "") +
-    ((s.vende || []).length ? "<p>Vende: " + esc((s.vende || []).join(", ")) + "</p>" : "") +
+    ((s.vende || []).length && !(listaMeli() && !marcadoVende(s)) ? "<p>Vende: " + esc((s.vende || []).join(", ")) + "</p>" : "") +
+    vendeEditorHtml(s) +
     (s.nota ? "<p class='muted'>" + esc(s.nota) + "</p>" : "") +
     (links.length ? linksHtml(links) : "<p class='muted'>Este local no tiene links guardados.</p>") +
     phoneBoxHtml(id) +
@@ -2489,6 +2531,7 @@ document.addEventListener("click", function (e) {
       B.codigo = cod; bSave(); ui.timonMsg = ""; render(); timonTraer();
       break;
     }
+    case "meliVende": toggleMeliVende(id, el.getAttribute("data-c")); break;
     case "visitNo": $("sheet").hidden = true; break;
     case "retiro": openRetiroConfirm(id || ui.local); break;
     case "retiroOk": {
@@ -2571,7 +2614,7 @@ function boot() {
       DATA.locales = res[2].locales;
       DATA.rubros = ["Vestidos", "Tops", "Shorts y minis", "Faldas", "Conjuntos", "Shorts de jeans", "Minis de jeans", "Remeras", "Musculosas", "Skort", "Accesorios"];
     }
-    mergeExtra(); dropHidden(); buildGraph();
+    mergeExtra(); applyVendeMap(); dropHidden(); buildGraph();
     initMap(); recompute(true); drawMap(true); showTab();
     startGps();
     remLoad().then(function () { render(); });
