@@ -1986,9 +1986,11 @@ function renderTimon() {
   });
   h += "</div>";
   if (ui.timonImg) h += "<div class='chatPreview'><img class='chatImg' src='" + ui.timonImg + "' alt='Captura elegida'><button type='button' class='small' data-act='timonDropImg'>Sacar captura</button></div>";
-  h += "<textarea id='timonTexto' placeholder='Escribile a Timón'></textarea>";
-  h += "<button class='big' data-act='timonSend'>Enviar a Timón</button>";
-  h += "<button class='big quiet' data-act='timonPick'>Mandar captura</button>";
+  h += "<div class='chatComposer'>";
+  h += "<button type='button' class='chatPick' data-act='timonPick' aria-label='Mandar captura'>Captura</button>";
+  h += "<textarea id='timonTexto' placeholder='Escribile a Timón' rows='1'></textarea>";
+  h += "<button type='button' class='chatSend' data-act='timonSend' aria-label='Enviar a Timón'>Enviar</button>";
+  h += "</div>";
   h += "<input id='timonFile' type='file' accept='image/*' hidden>";
   if (!B.codigo) h += "<div class='card warn'><p>Para que me llegue, poné el código de acceso. Es el mismo del buscador y queda en este celu.</p><input id='timonCodigo' type='password' autocomplete='off'><button class='big quiet' data-act='timonCode'>Guardar código</button></div>";
   if (ui.timonMsg) h += "<p class='muted'>" + esc(ui.timonMsg) + "</p>";

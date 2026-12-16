@@ -165,3 +165,9 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 
 .chatImg{display:block;max-width:100%;max-height:220px;object-fit:contain;border-radius:10px;margin:0 0 6px}
 .chatPreview{margin:8px 0}
+
+.chatComposer{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px;padding:8px 0 4px;background:#f6f5f2;z-index:3}
+.chatComposer #timonTexto{flex:1 1 auto;width:auto;min-height:48px;max-height:96px;margin:0;resize:none}
+.chatPick,.chatSend{flex:0 0 auto;min-height:48px;border-radius:24px;border:0;font-size:16px;font-weight:700;padding:0 14px}
+.chatPick{background:#fff;color:#1f4fa3;border:2px solid #1f4fa3}
+.chatSend{background:#1f4fa3;color:#fff}
