@@ -3235,14 +3235,31 @@ document.addEventListener("input", function (e) { if (e.target && e.target.id ==
 document.addEventListener("input", function (e) { if (e.target && e.target.id === "destSearch") programarBusquedaDireccion(); });
 
 
+// Si la señal se corta al abrir, reintenta y, si sigue sin poder, usa la última lista que bajó bien.
+function cargarJsonConReintento(url, clave) {
+  function intento(n) {
+    return fetch(url, { cache: "no-cache" }).then(function (r) {
+      if (!r.ok) throw new Error("http " + r.status);
+      return r.json();
+    }).then(function (j) {
+      try { localStorage.setItem(clave, JSON.stringify(j)); } catch (e) {}
+      return j;
+    }).catch(function (err) {
+      if (n < 3) return new Promise(function (ok) { setTimeout(ok, 1500 * (n + 1)); }).then(function () { return intento(n + 1); });
+      try { var g = localStorage.getItem(clave); if (g) return JSON.parse(g); } catch (e) {}
+      throw err;
+    });
+  }
+  return intento(0);
+}
 // ---------- arranque ----------
 function boot() {
   storagePrefixMeli();
   applyMapLayout();
   Promise.all([
-    fetch("stores.json", { cache: "no-cache" }).then(function (r) { return r.json(); }),
+    cargarJsonConReintento("stores.json", "compras-flores-stores-ultimo-v1"),
     fetch("walk.json", { cache: "no-cache" }).then(function (r) { return r.json(); }).catch(function () { return { ways: [] }; }),
-    listaMeli() ? fetch("meli-stores.json", { cache: "no-cache" }).then(function (r) { return r.json(); }) : Promise.resolve(null)
+    listaMeli() ? cargarJsonConReintento("meli-stores.json", "compras-flores-meli-stores-ultimo-v1") : Promise.resolve(null)
   ]).then(function (res) {
     DATA = res[0]; WALK = res[1];
     if (listaMeli() && res[2] && Array.isArray(res[2].locales)) {
@@ -3264,7 +3281,8 @@ function boot() {
     paintBadge(); if (bPending().length) bPoll();
   }).catch(function (err) {
     document.body.classList.remove("soloMapa");
-    $("tab-ahora").innerHTML = "<div class='card err'><p>No pude cargar la lista de locales. Revisá la conexión y recargá.</p></div>";
+    $("tab-ahora").innerHTML = "<div class='card err'><p>No pude cargar la lista de locales. Revisá la conexión y recargá.</p><button data-act='recargarApp'>Reintentar</button></div>";
+    var rb = document.querySelector("[data-act='recargarApp']"); if (rb) rb.onclick = function () { location.reload(); };
   });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});
 }
