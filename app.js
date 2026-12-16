@@ -1976,7 +1976,7 @@ function timonHilo() {
 }
 function renderTimon() {
   var msgs = loadTimonMsgs();
-  var h = "<div class='card'><h2>Hablar con Timón</h2><p class='muted'>Escribí o mandá una captura si querés un cambio o si pasó algo. La respuesta aparece acá.</p></div><div class='chatBox'>";
+  var h = "<div class='card'><h2>Hablar con Timón</h2><p class='muted'>Escribí o mandá una captura si querés un cambio o si pasó algo. La respuesta aparece acá.</p></div><div class='chatBox' id='timonChat'>";
   if (!msgs.length) h += "<p class='muted'>Todavía no hay mensajes.</p>";
   msgs.forEach(function (m) {
     h += "<div class='burbuja " + (m.de === "timon" ? "timon" : "yo") + "'>";
@@ -1996,16 +1996,42 @@ function renderTimon() {
   if (ui.timonMsg) h += "<p class='muted'>" + esc(ui.timonMsg) + "</p>";
   return h;
 }
+function timonFirma(msgs) {
+  return (msgs || []).map(function (m) { return (m.id || "") + ":" + (m.de || "") + ":" + (m.texto || "") + ":" + (m.imagen ? "1" : "0"); }).join("|");
+}
+function timonPintarChat(msgs) {
+  var box = $("timonChat");
+  if (!box) return false;
+  var h = "";
+  if (!msgs.length) h = "<p class='muted'>Todavía no hay mensajes.</p>";
+  msgs.forEach(function (m) {
+    h += "<div class='burbuja " + (m.de === "timon" ? "timon" : "yo") + "'>";
+    if (m.imagen) h += "<img class='chatImg' src='" + m.imagen + "' alt='Captura'>";
+    if (m.texto) h += esc(m.texto);
+    h += "<small>" + (m.de === "timon" ? "Timón" : "Vos") + "</small></div>";
+  });
+  box.innerHTML = h;
+  return true;
+}
 function timonTraer() {
   if (!B.codigo || ui.tab !== "timon") return;
   fetch(serverUrl() + "/mensajes?hilo=" + encodeURIComponent(timonHilo()), { headers: { "X-Codigo": B.codigo } })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (j) {
       if (!j || !Array.isArray(j.mensajes)) return;
+      var antes = timonFirma(loadTimonMsgs());
+      var ahora = timonFirma(j.mensajes);
       saveTimonMsgs(j.mensajes);
-      if (ui.tab === "timon" && !(document.activeElement && document.activeElement.id === "timonTexto")) render();
+      if (ui.tab !== "timon" || antes === ahora) return;
+      // Solo se actualizan los mensajes, no el renglón: así el teclado no se cierra ni se vuelve a abrir.
+      if (!timonPintarChat(j.mensajes)) render();
+      var panel = $("panel");
+      if (panel) panel.scrollTop = panel.scrollHeight;
     }).catch(function () {});
 }
+if (!ui.timonPoll) ui.timonPoll = setInterval(function () {
+  if (ui.tab === "timon" && document.visibilityState !== "hidden") timonTraer();
+}, 3000);
 function timonEnviar() {
   var txt = $("timonTexto") ? $("timonTexto").value.trim() : "";
   var img = ui.timonImg || "";
