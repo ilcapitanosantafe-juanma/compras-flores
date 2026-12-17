@@ -1,9 +1,10 @@
-(function () {
+(async function () {
 "use strict";
 var KEY = "compras-flores-app-v1";
 var DATA = null, WALK = null, G = null;
 var map, tileLayer, pinLayer, routeLine, meMarker, meAcc, parkMarker;
-var S = load();
+var almacen = localStorage, S = emptyState();
+var esMeli;
 var ui = {
   tab: "ahora", local: null, edited: {}, focusId: null, gpsOn: false, gps: null, gpsErr: "", heading: null, follow: true,
   backToCar: false, arrived: null, notified: null, watchId: null, wake: null, lastRouteKey: "", msg: ""
@@ -13,11 +14,11 @@ var cache = { route: [], legs: [], navLegs: [], start: null, startSrc: "parking"
 // ---------- almacenamiento ----------
 function emptyState() { return { purchases: [], gastosLocal: {}, status: {}, catState: {}, catsAdded: [], catsGastos: [], catsRemoved: [], manualPos: null, cargasGasto: [] }; }
 function load() {
-  try { var raw = localStorage.getItem(KEY); if (raw) { var o = JSON.parse(raw); var e = emptyState(); for (var k in e) if (o[k] === undefined) o[k] = e[k]; return o; } } catch (err) {}
+  try { var raw = almacen.getItem(KEY); if (raw) { var o = JSON.parse(raw); var e = emptyState(); for (var k in e) if (o[k] === undefined) o[k] = e[k]; return o; } } catch (err) {}
   return emptyState();
 }
 var storageOk = true;
-function save() { if (typeof SIM !== "undefined" && SIM.on) return; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (err) { storageOk = false; } }
+function save() { if (typeof SIM !== "undefined" && SIM.on) return; try { almacen.setItem(KEY, JSON.stringify(S)); } catch (err) { storageOk = false; } }
 
 // ---------- utilidades ----------
 function $(id) { return document.getElementById(id); }
@@ -142,8 +143,8 @@ function rubros() { var r = DATA.rubros.concat(S.catsAdded).filter(function (c) 
 function allRubros() { var r = rubros(); S.purchases.forEach(function (p) { if (r.indexOf(p.cat) < 0) r.push(p.cat); }); return r; }
 // Nombre visible de una categoría: la clave interna no cambia, solo la etiqueta que se muestra.
 var NKEY = "compras-flores-nombres-v1";
-function loadNombres() { try { var o = JSON.parse(localStorage.getItem(NKEY) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } }
-function saveNombres(m) { try { localStorage.setItem(NKEY, JSON.stringify(m)); } catch (e) {} }
+function loadNombres() { try { var o = JSON.parse(almacen.getItem(NKEY) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } }
+function saveNombres(m) { try { almacen.setItem(NKEY, JSON.stringify(m)); } catch (e) {} }
 function nombreCat(c) { var m = loadNombres(), n = m[c]; return typeof n === "string" && n.trim() ? n : c; }
 function nombresCats(list) { return (list || []).map(nombreCat); }
 function claveNombre(t) { return String(t || "").trim().replace(/\s+/g, " ").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
@@ -189,8 +190,8 @@ function vendeParaRuta(s) {
   return v;
 }
 var VENDEKEY = "compras-flores-meli-vende-v1";
-function loadVendeMap() { try { var o = JSON.parse(localStorage.getItem(VENDEKEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch (e) { return {}; } }
-function saveVendeMap(m) { try { localStorage.setItem(VENDEKEY, JSON.stringify(m)); } catch (e) {} }
+function loadVendeMap() { try { var o = JSON.parse(almacen.getItem(VENDEKEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch (e) { return {}; } }
+function saveVendeMap(m) { try { almacen.setItem(VENDEKEY, JSON.stringify(m)); } catch (e) {} }
 function applyVendeMap() {
   if (!listaMeli() || !DATA || !DATA.locales) return;
   var m = loadVendeMap();
@@ -283,8 +284,8 @@ function currentStart() {
 }
 
 var PKEY = "compras-flores-prioridad-v1";
-function loadPriority() { try { return JSON.parse(localStorage.getItem(PKEY) || "[]"); } catch (e) { return []; } }
-function savePriority(l) { try { localStorage.setItem(PKEY, JSON.stringify(l)); } catch (e) {} }
+function loadPriority() { try { return JSON.parse(almacen.getItem(PKEY) || "[]"); } catch (e) { return []; } }
+function savePriority(l) { try { almacen.setItem(PKEY, JSON.stringify(l)); } catch (e) {} }
 function priorityCats() {
   var all = allRubros().slice();
   if (listaMeli()) all = all.filter(function (c) { return c !== "Otros" || rubros().indexOf("Otros") >= 0; });
@@ -348,8 +349,8 @@ var OKEY = "compras-flores-orden-v1";
 var OLKEY = "compras-flores-orden-locales-v1";
 var OCKey = "compras-flores-orden-calles-v1";
 var ORKEY = "compras-flores-orden-calles-sentido-v1";
-function leerJsonLS(k, def) { try { var o = JSON.parse(localStorage.getItem(k) || "null"); return o == null ? def : o; } catch (e) { return def; } }
-function guardarJsonLS(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function leerJsonLS(k, def) { try { var o = JSON.parse(almacen.getItem(k) || "null"); return o == null ? def : o; } catch (e) { return def; } }
+function guardarJsonLS(k, v) { try { almacen.setItem(k, JSON.stringify(v)); } catch (e) {} }
 function ordenModo() { var m = leerJsonLS(OKEY, "categoria"); return m === "locales" || m === "calles" ? m : "categoria"; }
 function guardarOrdenModo(m) { guardarJsonLS(OKEY, m); }
 function ordenGuardadoLocales() { var o = leerJsonLS(OLKEY, []); return Array.isArray(o) ? o : []; }
@@ -598,7 +599,7 @@ var DESTKEY = "compras-flores-destinos-v1";
 var DESTACT = "compras-flores-destino-activo-v1";
 function loadDestinos() {
   var list = [];
-  try { list = JSON.parse(localStorage.getItem(DESTKEY) || "[]"); } catch (e) { list = []; }
+  try { list = JSON.parse(almacen.getItem(DESTKEY) || "[]"); } catch (e) { list = []; }
   if (!Array.isArray(list)) list = [];
   var park = parking();
   if (!list.some(function (d) { return d.id === "parking"; })) {
@@ -606,12 +607,12 @@ function loadDestinos() {
   }
   return list;
 }
-function saveDestinos(list) { try { localStorage.setItem(DESTKEY, JSON.stringify(list)); } catch (e) {} }
+function saveDestinos(list) { try { almacen.setItem(DESTKEY, JSON.stringify(list)); } catch (e) {} }
 function loadDestinoActivo() {
-  try { return JSON.parse(localStorage.getItem(DESTACT) || "null"); } catch (e) { return null; }
+  try { return JSON.parse(almacen.getItem(DESTACT) || "null"); } catch (e) { return null; }
 }
 function saveDestinoActivo(v) {
-  try { if (v) localStorage.setItem(DESTACT, JSON.stringify(v)); else localStorage.removeItem(DESTACT); } catch (e) {}
+  try { if (v) almacen.setItem(DESTACT, JSON.stringify(v)); else almacen.removeItem(DESTACT); } catch (e) {}
 }
 function destinoActivo() {
   var a = loadDestinoActivo();
@@ -756,7 +757,7 @@ function buscarDireccion(q) {
   dirBusca.estado = "buscando"; renderDestResults();
   var url = "https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&countrycodes=ar&bounded=1&viewbox=" +
     DIR_BOX.o + "," + DIR_BOX.n + "," + DIR_BOX.e + "," + DIR_BOX.s + "&q=" + encodeURIComponent(q);
-  fetch(url, { headers: { "Accept-Language": "es" } }).then(function (r) { return r.json(); }).then(function (arr) {
+  fetch(url, { signal: AbortSignal.timeout(8000), headers: { "Accept-Language": "es" } }).then(function (r) { return r.json(); }).then(function (arr) {
     var vistos = {}, items = [];
     (Array.isArray(arr) ? arr : []).forEach(function (x) {
       var lat = Number(x.lat), lng = Number(x.lon);
@@ -831,10 +832,10 @@ function activarDestino(modo) {
 
 var PROXKEY = "compras-flores-proxima-v1";
 function proximaId() {
-  try { return localStorage.getItem(PROXKEY) || ""; } catch (e) { return ""; }
+  try { return almacen.getItem(PROXKEY) || ""; } catch (e) { return ""; }
 }
 function saveProxima(id) {
-  try { if (id) localStorage.setItem(PROXKEY, id); else localStorage.removeItem(PROXKEY); } catch (e) {}
+  try { if (id) almacen.setItem(PROXKEY, id); else almacen.removeItem(PROXKEY); } catch (e) {}
 }
 function elegirProxima(id) {
   var s = storeById(id);
@@ -923,7 +924,7 @@ function applyMapLayout() {
 function initMap() {
   map = L.map("map", { zoomControl: false, attributionControl: true });
   L.control.zoom({ position: "topright" }).addTo(map);
-  tileLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; colaboradores de <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a>" }).addTo(map);
+  tileLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { minZoom: 13, maxNativeZoom: 18, maxZoom: 19, attribution: "&copy; colaboradores de <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a>" }).addTo(map);
   pinLayer = L.layerGroup().addTo(map);
   var p = parking();
   map.setView([p.lat, p.lng], 16);
@@ -1025,7 +1026,7 @@ function startGps() {
   } catch (e) {}
   ui.gpsOn = true; ui.follow = true; $("centerBtn").hidden = true;
   if (ui.watchId !== null) navigator.geolocation.clearWatch(ui.watchId);
-  ui.watchId = navigator.geolocation.watchPosition(onPos, onPosErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 25000 });
+  ui.watchId = navigator.geolocation.watchPosition(onPos, onPosErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 60000 });
   try { if (navigator.wakeLock) navigator.wakeLock.request("screen").then(function (w) { ui.wake = w; }).catch(function () {}); } catch (e) {}
   window.addEventListener("deviceorientationabsolute", onOri, true);
   window.addEventListener("deviceorientation", onOri, true);
@@ -1048,7 +1049,7 @@ function onPos(pos) {
 }
 function onPosErr(err) {
   if (err.code === 1) ui.gpsErr = "Falta el permiso de ubicación. Permití la ubicación para este sitio y recargá la página.";
-  else if (err.code === 3) ui.gpsErr = "La ubicación tarda en llegar. Salí a un lugar abierto y esperá unos segundos.";
+  else if (err.code === 3) ui.gpsErr = "";
   else ui.gpsErr = "No se pudo leer la ubicación. Probá de nuevo o elegí abajo en qué local estás.";
   render(false, true);
 }
@@ -1092,30 +1093,13 @@ function checkArrival() {
 }
 
 
-// ---------- remitos (fotos): se guardan en IndexedDB, solo en este celu ----------
+// ---------- remitos (fotos): se guardan en IndexedDB, en este celu y se respaldan cuando hay señal ----------
 var R = { list: [], urls: {}, buy: [], target: null, view: null, mark: null, busy: false };
-function idbOpen() {
-  return new Promise(function (res, rej) {
-    if (!window.indexedDB) { rej(new Error("sin indexedDB")); return; }
-    var rq = indexedDB.open(listaMeli() ? "compras-flores-meli-remitos" : "compras-flores-remitos", 1);
-    rq.onupgradeneeded = function () { var db = rq.result; if (!db.objectStoreNames.contains("remitos")) db.createObjectStore("remitos", { keyPath: "id" }); };
-    rq.onsuccess = function () { res(rq.result); };
-    rq.onerror = function () { rej(rq.error); };
-  });
-}
-function idbDo(mode, fn) {
-  return idbOpen().then(function (db) {
-    return new Promise(function (res, rej) {
-      var tx = db.transaction("remitos", mode), st = tx.objectStore("remitos"), out = fn(st);
-      tx.oncomplete = function () { res(out && out.result); db.close(); };
-      tx.onabort = tx.onerror = function () { db.close(); rej(tx.error); };
-    });
-  });
-}
+function idbDo(mode, fn) { return almacen.fotos ? almacen.fotos(mode, fn) : Promise.reject(Error()); }
 function remLoad() { if (SIM.on) return Promise.resolve(); return idbDo("readonly", function (st) { return st.getAll(); }).then(function (all) { R.list = (all || []).sort(function (a, b) { return a.t - b.t; }); }, function () { R.list = []; }); }
-function remPut(rec) { if (SIM.on) { R.list.push(rec); R.list.sort(function (a, b) { return a.t - b.t; }); return Promise.resolve(); } return idbDo("readwrite", function (st) { st.put(rec); }); }
-function remDelete(id) { if (SIM.on) { R.list = R.list.filter(function (r) { return r.id !== id; }); if (R.urls[id]) { URL.revokeObjectURL(R.urls[id]); delete R.urls[id]; } return Promise.resolve(); } return idbDo("readwrite", function (st) { st.delete(id); }).then(function () { if (R.urls[id]) { URL.revokeObjectURL(R.urls[id]); delete R.urls[id]; } }); }
-function remClear() { if (SIM.on) { R.list = []; return Promise.resolve(); } return idbDo("readwrite", function (st) { st.clear(); }); }
+function remPut(rec) { if (SIM.on) { R.list.push(rec); R.list.sort(function (a, b) { return a.t - b.t; }); return Promise.resolve(); } return idbDo("readwrite", function (st, enviar) { st.put(rec); enviar("foto", rec); }); }
+function remDelete(id) { if (SIM.on) { R.list = R.list.filter(function (r) { return r.id !== id; }); if (R.urls[id]) { URL.revokeObjectURL(R.urls[id]); delete R.urls[id]; } return Promise.resolve(); } return idbDo("readwrite", function (st, enviar) { st.delete(id); enviar("borrarFoto", id); }).then(function () { if (R.urls[id]) { URL.revokeObjectURL(R.urls[id]); delete R.urls[id]; } }); }
+function remClear() { if (SIM.on) { R.list = []; return Promise.resolve(); } return idbDo("readwrite", function (st, enviar) { st.clear(); enviar("vaciarFotos", null); }); }
 function remUrl(r) { if (!R.urls[r.id]) R.urls[r.id] = URL.createObjectURL(r.blob); return R.urls[r.id]; }
 function remFor(purchaseId) { return R.list.filter(function (r) { return r.purchaseId === purchaseId; }); }
 
@@ -1200,14 +1184,14 @@ function saveMark(ids, que) {
     });
     return Promise.resolve();
   }
-  return idbDo("readwrite", function (st) {
+  return idbDo("readwrite", function (st, enviar) {
     ids.forEach(function (id) {
       var req = st.get(id);
       req.onsuccess = function () {
         var r = req.result;
         if (!r) { st.transaction.abort(); return; }
         r.que = que;
-        st.put(r);
+        st.put(r); enviar("foto", r);
       };
     });
   });
@@ -1553,24 +1537,24 @@ function gmapsUrl(list) {
 
 // ---------- buscador de proveedores por foto ----------
 // La foto va a un servidor propio (Búsqueda rápida) o se comparte para mandarla a Timón.
-// El código de acceso, las búsquedas y los locales sumados quedan guardados solo en este celu.
+// El código y las búsquedas quedan en el celular.
 var BUSCADOR_URL = "https://buscador-production-fdca062b.up.railway.app";
 var BKEY = "compras-flores-buscador-v1", XKEY = "compras-flores-extra-v1";
 var B = { photo: null, nota: "", codigo: "", codigoTmp: "", jobs: [], timer: null, rubros: [], askCode: false, badge: false, msg: "" };
-(function () { try { var o = JSON.parse(localStorage.getItem(BKEY) || "{}"); B.codigo = o.codigo || ""; B.jobs = o.jobs || []; } catch (e) {} })();
-function bSave() { try { localStorage.setItem(BKEY, JSON.stringify({ codigo: B.codigo, jobs: B.jobs.slice(0, 10) })); } catch (e) {} }
+function cargarBuscador() { try { var o = JSON.parse(almacen.getItem(BKEY) || "{}"); B.codigo = o.codigo || ""; B.jobs = o.jobs || []; } catch (e) {} }
+function bSave() { try { almacen.setItem(BKEY, JSON.stringify({ codigo: B.codigo, jobs: B.jobs.slice(0, 10) })); } catch (e) {} }
 function serverUrl() { try { return localStorage.getItem("compras-flores-buscador-url") || BUSCADOR_URL; } catch (e) { return BUSCADOR_URL; } }
-function loadExtra() { try { return JSON.parse(localStorage.getItem(XKEY) || "[]"); } catch (e) { return []; } }
-function saveExtra(l) { try { localStorage.setItem(XKEY, JSON.stringify(l)); } catch (e) {} }
+function loadExtra() { try { return JSON.parse(almacen.getItem(XKEY) || "[]"); } catch (e) { return []; } }
+function saveExtra(l) { try { almacen.setItem(XKEY, JSON.stringify(l)); } catch (e) {} }
 function mergeExtra() { loadExtra().forEach(function (s) { if (!storeById(s.id)) DATA.locales.push(s); }); }
 var LISTAKEY = "compras-flores-lista-v1";
 function listaMeli() {
-  try {
-    var q = new URLSearchParams(location.search);
-    if (q.get("meli") === "1") localStorage.setItem(LISTAKEY, "meli");
-    if (q.get("meli") === "0") localStorage.removeItem(LISTAKEY);
-    return localStorage.getItem(LISTAKEY) === "meli";
-  } catch (e) { return false; }
+  if (esMeli !== undefined) return esMeli;
+  const opcion = new URLSearchParams(location.search).get("meli");
+  if (opcion === "1") localStorage.setItem(LISTAKEY, "meli");
+  if (opcion === "0") localStorage.removeItem(LISTAKEY);
+  esMeli = localStorage.getItem(LISTAKEY) === "meli";
+  return esMeli;
 }
 function storagePrefixMeli() {
   if (!listaMeli()) return;
@@ -1593,8 +1577,8 @@ function storagePrefixMeli() {
   S = load();
 }
 var HKEY = "compras-flores-ocultos-v1";
-function loadHidden() { try { return JSON.parse(localStorage.getItem(HKEY) || "[]"); } catch (e) { return []; } }
-function saveHidden(l) { try { localStorage.setItem(HKEY, JSON.stringify(l)); } catch (e) {} }
+function loadHidden() { try { return JSON.parse(almacen.getItem(HKEY) || "[]"); } catch (e) { return []; } }
+function saveHidden(l) { try { almacen.setItem(HKEY, JSON.stringify(l)); } catch (e) {} }
 function dropHidden() {
   var hidden = loadHidden();
   if (hidden.length) DATA.locales = DATA.locales.filter(function (s) { return hidden.indexOf(s.id) < 0; });
@@ -1630,7 +1614,7 @@ function quickSearch() {
   B.msg = "Mandando la foto…"; render();
   var photo = B.photo, nota = B.nota;
   blobToDataUrl(photo.blob).then(function (img) {
-    return fetch(serverUrl() + "/buscar", { method: "POST", headers: { "Content-Type": "application/json", "X-Codigo": B.codigo }, body: JSON.stringify({ imagen: img, nota: nota }) });
+    return fetch(serverUrl() + "/buscar", { signal: AbortSignal.timeout(20000), method: "POST", headers: { "Content-Type": "application/json", "X-Codigo": B.codigo }, body: JSON.stringify({ imagen: img, nota: nota }) });
   }).then(function (r) {
     return r.json().catch(function () { return {}; }).then(function (j) { return { st: r.status, j: j }; });
   }).then(function (x) {
@@ -1652,7 +1636,7 @@ function bPoll() {
     if (!pend.length) { clearInterval(B.timer); B.timer = null; return; }
     pend.forEach(function (job) {
       if (job.polling) return; job.polling = true;
-      fetch(serverUrl() + "/buscar/" + encodeURIComponent(job.id), { headers: { "X-Codigo": B.codigo } }).then(function (r) {
+      fetch(serverUrl() + "/buscar/" + encodeURIComponent(job.id), { signal: AbortSignal.timeout(15000), headers: { "X-Codigo": B.codigo } }).then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (j) { return { st: r.status, j: j }; });
       }).then(function (x) {
         job.polling = false;
@@ -1746,12 +1730,9 @@ function linksHtml(links) {
 function tienePunto(s) {
   return !!(s && s.lat !== null && s.lng !== null && isFinite(s.lat) && isFinite(s.lng));
 }
-function direccionCorta(dir) {
-  return String(dir || "").split(",")[0].trim();
-}
 function buscarPunto(q) {
-  return fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ar&q=" + encodeURIComponent(q + ", Ciudad Autónoma de Buenos Aires"), { headers: { "Accept-Language": "es" } })
-    .then(function (x) { return x.json(); })
+  return fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ar&q=" + encodeURIComponent(q + ", Ciudad Autónoma de Buenos Aires"), { signal: AbortSignal.timeout(8000), headers: { "Accept-Language": "es" } })
+    .then(function (x) { if (!x.ok) throw Error(); return x.json(); })
     .then(function (a) {
       var p = a && a[0] ? { lat: Number(a[0].lat), lng: Number(a[0].lon) } : null;
       if (!p || !isFinite(p.lat) || !isFinite(p.lng) || euclid(p, parking()) > 6000) return null;
@@ -1769,11 +1750,6 @@ function calleYNumero(dir) {
     return street + " " + m[2];
   }
   return "";
-}
-function puntoDeLaDireccion(dir) {
-  var calle = calleYNumero(dir);
-  if (!calle) return Promise.resolve(null);
-  return buscarPunto(calle);
 }
 function mismoTexto(a, b) {
   return String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase() && String(a || "").trim() !== "";
@@ -1798,33 +1774,49 @@ function sincronizarDestinoConLocal(st) {
   });
   if (cambio) saveDestinos(list);
 }
-function corregirPuntosDeLocalesSumados() {
-  var extras = loadExtra();
-  var pendientes = extras.filter(function (s) { return s && s.direccion && calleYNumero(s.direccion); });
-  if (!pendientes.length) return Promise.resolve(false);
-  var cambio = false;
-  var cadena = Promise.resolve();
-  pendientes.forEach(function (s) {
-    cadena = cadena.then(function () {
-      return puntoDeLaDireccion(s.direccion).then(function (p) {
-        if (!p) return;
-        var lejos = !tienePunto(s) || euclid(s, p) > 80;
-        if (lejos) {
-          s.lat = p.lat; s.lng = p.lng; cambio = true;
-          var vivo = storeById(s.id);
-          if (vivo) { vivo.lat = p.lat; vivo.lng = p.lng; }
+// Cada respuesta se aplica sobre la lista actual, nunca sobre una copia vieja.
+var ubicando = false, timerUbicar;
+async function completarDirecciones() {
+  if (ubicando || !navigator.onLine || !DATA || SIM.on) return;
+  clearTimeout(timerUbicar);
+  ubicando = true;
+  try {
+    for (const original of loadExtra()) {
+      if (!original.pendiente && (original.manual || original.verificado || !calleYNumero(original.direccion))) continue;
+      if (SIM.on || !navigator.onLine) break;
+      let punto, calle;
+      try {
+        if (original.pendiente === "calle") {
+          const r = await fetch("https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&lat=" + original.lat + "&lon=" + original.lng,
+            { signal: AbortSignal.timeout(8000), headers: { "Accept-Language": "es" } });
+          if (!r.ok) break;
+          calle = dirNombre(await r.json());
+        } else {
+          punto = await buscarPunto(calleYNumero(original.direccion) || original.direccion);
         }
-        var actual = storeById(s.id) || s;
-        var antes = JSON.stringify(loadDestinos());
-        sincronizarDestinoConLocal(actual);
-        if (JSON.stringify(loadDestinos()) !== antes) cambio = true;
-      }, function () {});
-    });
-  });
-  return cadena.then(function () {
-    if (cambio) saveExtra(extras);
-    return cambio;
-  });
+      } catch { break; }
+      if (SIM.on) break;
+      const lista = loadExtra(), s = lista.find(x => x.id === original.id);
+      if (s && s.direccion === original.direccion && s.lat === original.lat && s.lng === original.lng) {
+        if (calle) s.direccion = calle;
+        if (punto && (!tienePunto(s) || euclid(s,punto)>80)) Object.assign(s,punto);
+        delete s.pendiente;
+        s.verificado = true;
+        saveExtra(lista);
+        const vivo = storeById(s.id);
+        if (vivo) {
+          Object.assign(vivo, { lat:s.lat, lng:s.lng, direccion:s.direccion });
+          sincronizarDestinoConLocal(vivo);
+          recompute(true); drawMap(false); render(false,true); paintDestBar();
+        }
+      }
+      await new Promise(ok => setTimeout(ok, 1100));
+    }
+  } finally {
+    ubicando = false;
+    if (loadExtra().some(s => s.pendiente || (!s.manual && !s.verificado && calleYNumero(s.direccion))))
+      timerUbicar = setTimeout(completarDirecciones, 15000);
+  }
 }
 function addResultToRoute(jobId, i) {
   var job = B.jobs.filter(function (j) { return j.id === jobId; })[0]; if (!job) return;
@@ -1845,35 +1837,15 @@ function addResultToRoute(jobId, i) {
   function put(lat, lng, sinMapa) {
     var id = "x-" + safeName(r.nombre).toLowerCase() + "-" + Date.now().toString(36);
     var s = { id: id, nombre: r.nombre, direccion: r.direccion || "", lat: lat, lng: lng, vende: cats, nota: [r.vende, r.precio ? "Precio: " + r.precio : "", r.minimo ? "Mínimo: " + r.minimo : ""].filter(Boolean).join(" · "), web: r.link || "", links: resultLinks(r), extra: true };
+    if (s.direccion) s.pendiente = "punto";
     var l = loadExtra(); l.push(s); saveExtra(l); DATA.locales.push(s);
     r.agregado = id; bSave();
     B.msg = sinMapa ? ("Sumé " + r.nombre + " a la lista. No lo pude ubicar en el mapa.") : ("Sumé " + r.nombre + " al recorrido (" + bCatText(cats) + ").");
     refresh(); drawMap(false);
   }
-  function usarPuntoDelResultado() {
-    if (isFinite(r.lat) && isFinite(r.lng) && r.lat !== null && r.lng !== null) { put(Number(r.lat), Number(r.lng)); return; }
-    if (!r.direccion) { put(null, null, true); return; }
-    B.msg = "Buscando la dirección en el mapa…"; render();
-    buscarPunto(r.direccion).then(function (p) {
-      if (p) { put(p.lat, p.lng); return; }
-      var corta = direccionCorta(r.direccion);
-      if (!corta || corta === String(r.direccion).trim()) { put(null, null, true); return; }
-      return buscarPunto(corta).then(function (p2) {
-        if (p2) put(p2.lat, p2.lng);
-        else put(null, null, true);
-      });
-    }, function () { put(null, null, true); });
-  }
-  var calle = calleYNumero(r.direccion);
-  if (calle) {
-    B.msg = "Buscando la dirección en el mapa…"; render();
-    puntoDeLaDireccion(r.direccion).then(function (p) {
-      if (p) { put(p.lat, p.lng); return; }
-      usarPuntoDelResultado();
-    }, function () { usarPuntoDelResultado(); });
-    return;
-  }
-  usarPuntoDelResultado();
+  if (tienePunto(r)) put(Number(r.lat), Number(r.lng));
+  else put(null, null, true);
+  completarDirecciones();
 }
 function deleteStore(id) {
   var s = storeById(id);
@@ -2287,7 +2259,7 @@ function renderGastos() {
     "<select id='looseStore'><option value=''>Elegí el local</option>" + stores().map(function (s) { return "<option value='" + esc(s.id) + "'>" + esc(s.nombre) + "</option>"; }).join("") + "<option value='" + OTROS_GASTO + "'>Otros</option></select>" +
     "<button type='button' class='big quiet' data-act='gastoMano'>Anotar el gasto a mano</button>" +
     "<button type='button' class='big quiet' data-act='otrosGasto'>Anotar un gasto en Otros</button>" +
-    remBtns("loose") + "<p class='muted'>Las fotos de modelos o del remito quedan solo en este celu.</p></div>";
+    remBtns("loose") + "<p class='muted'>Las fotos de modelos o del remito quedan en este celu y se respaldan cuando hay señal.</p></div>";
   var ids = expenseIds(true);
   h += "<div class='card'><h2>Locales</h2>" + (ids.length ? "" : "<p class='muted'>Acá van a quedar los locales donde anotes un gasto.</p>");
   ids.forEach(function (id) {
@@ -2314,8 +2286,8 @@ function localCatsHtml(a) {
 }
 var TELKEY = "compras-flores-tel-v1";
 var WA_MSG = "Hola, ¿mi pedido ya fue retirado?";
-function loadTels() { try { return JSON.parse(localStorage.getItem(TELKEY) || "{}") || {}; } catch (e) { return {}; } }
-function saveTels(o) { try { localStorage.setItem(TELKEY, JSON.stringify(o)); } catch (e) {} }
+function loadTels() { try { return JSON.parse(almacen.getItem(TELKEY) || "{}") || {}; } catch (e) { return {}; } }
+function saveTels(o) { try { almacen.setItem(TELKEY, JSON.stringify(o)); } catch (e) {} }
 function digitsPhone(v) { return String(v || "").replace(/\D/g, ""); }
 function waNumber(v) {
   var d = digitsPhone(v);
@@ -2849,6 +2821,7 @@ function guardarNuevoLocal(lat, lng, direccion) {
   var vende = cats.length ? cats : (listaMeli() ? ["Otros"] : rubros().slice());
   var id = "m-" + safeName(nombre).toLowerCase() + "-" + Date.now().toString(36);
   var s = { id: id, nombre: nombre, direccion: direccion || "", lat: lat, lng: lng, vende: vende, nota: "", web: "", links: [], extra: true, manual: true };
+  s.pendiente = nuevoLocal.aqui ? "calle" : "punto";
   var l = loadExtra(); l.push(s); saveExtra(l); DATA.locales.push(s);
   if (listaMeli() && cats.length) {
     var m = loadVendeMap(); m[id] = cats.slice(); saveVendeMap(m);
@@ -2856,7 +2829,7 @@ function guardarNuevoLocal(lat, lng, direccion) {
   nuevoLocal = null;
   $("sheet").hidden = true;
   ui.tab = "locales";
-  refresh(); drawMap(false); showTab();
+  refresh(); drawMap(false); showTab(); completarDirecciones();
 }
 function terminarNuevoLocal() {
   if (!nuevoLocal) return;
@@ -2866,13 +2839,9 @@ function terminarNuevoLocal() {
   var dir = (nuevoLocal.direccion || "").trim();
   if (!nuevoLocal.aqui && !dir) { nuevoLocal.msg = "Usá tu ubicación o escribí la dirección."; pintarNuevoLocal(); return; }
   if (nuevoLocal.aqui) {
+    const formulario = nuevoLocal;
     function conPos(lat, lng) {
-      nuevoLocal.msg = "Buscando la calle…"; pintarNuevoLocal();
-      fetch("https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&lat=" + lat + "&lon=" + lng, { headers: { "Accept-Language": "es" } })
-        .then(function (x) { return x.json(); }).then(function (x) {
-          var calle = x ? dirNombre(x) : "";
-          guardarNuevoLocal(lat, lng, calle || "Donde lo vi");
-        }, function () { guardarNuevoLocal(lat, lng, "Donde lo vi"); });
+      if (nuevoLocal === formulario) guardarNuevoLocal(lat, lng, "Donde lo vi");
     }
     if (ui.gps && isFinite(ui.gps.lat) && isFinite(ui.gps.lng)) { conPos(ui.gps.lat, ui.gps.lng); return; }
     if (!navigator.geolocation) { nuevoLocal.msg = "No tengo tu ubicación. Escribí la dirección."; nuevoLocal.aqui = false; pintarNuevoLocal(); return; }
@@ -2880,20 +2849,13 @@ function terminarNuevoLocal() {
     navigator.geolocation.getCurrentPosition(function (pos) {
       conPos(pos.coords.latitude, pos.coords.longitude);
     }, function () {
-      if (!nuevoLocal) return;
+      if (nuevoLocal !== formulario) return;
       nuevoLocal.msg = "No pude leer tu ubicación. Escribí la dirección.";
       nuevoLocal.aqui = false; pintarNuevoLocal();
-    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 });
+    }, { enableHighAccuracy: true, timeout: 60000, maximumAge: 5000 });
     return;
   }
-  nuevoLocal.msg = "Buscando la dirección en el mapa…"; pintarNuevoLocal();
-  fetch("https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=1&countrycodes=ar&q=" + encodeURIComponent(dir + ", Ciudad Autónoma de Buenos Aires"), { headers: { "Accept-Language": "es" } })
-    .then(function (x) { return x.json(); }).then(function (a) {
-      if (!nuevoLocal) return;
-      var p = a && a[0] ? { lat: Number(a[0].lat), lng: Number(a[0].lon) } : null;
-      if (!p || !isFinite(p.lat) || euclid(p, parking()) > 6000) { nuevoLocal.msg = "No encontré esa dirección cerca de Flores."; pintarNuevoLocal(); return; }
-      guardarNuevoLocal(p.lat, p.lng, dir);
-    }, function () { if (!nuevoLocal) return; nuevoLocal.msg = "No pude ubicar la dirección (sin conexión)."; pintarNuevoLocal(); });
+  guardarNuevoLocal(null, null, dir);
 }
 
 function renderLocales() {
@@ -2913,17 +2875,17 @@ function renderLocales() {
 var TIMONKEY = "compras-flores-timon-v1";
 var TIMONHILO = "compras-flores-timon-hilo-v1";
 function loadTimonMsgs() {
-  try { var v = JSON.parse(localStorage.getItem(TIMONKEY) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+  try { var v = JSON.parse(almacen.getItem(TIMONKEY) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; }
 }
 function saveTimonMsgs(msgs) {
-  try { localStorage.setItem(TIMONKEY, JSON.stringify(msgs)); } catch (e) {}
+  try { almacen.setItem(TIMONKEY, JSON.stringify(msgs)); } catch (e) {}
 }
 function timonHilo() {
   var id = "";
-  try { id = localStorage.getItem(TIMONHILO) || ""; } catch (e) {}
+  try { id = almacen.getItem(TIMONHILO) || ""; } catch (e) {}
   if (!/^[a-z0-9-]{8,80}$/i.test(id)) {
     id = "h" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-    try { localStorage.setItem(TIMONHILO, id); } catch (e) {}
+    try { almacen.setItem(TIMONHILO, id); } catch (e) {}
   }
   return id;
 }
@@ -2967,7 +2929,7 @@ function timonPintarChat(msgs) {
 }
 function timonTraer() {
   if (!B.codigo || ui.tab !== "timon") return;
-  fetch(serverUrl() + "/mensajes?hilo=" + encodeURIComponent(timonHilo()), { headers: { "X-Codigo": B.codigo } })
+  fetch(serverUrl() + "/mensajes?hilo=" + encodeURIComponent(timonHilo()), { signal: AbortSignal.timeout(15000), headers: { "X-Codigo": B.codigo } })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (j) {
       if (!j || !Array.isArray(j.mensajes)) return;
@@ -2992,6 +2954,7 @@ function timonEnviar() {
   ui.timonMsg = "Enviando…";
   render();
   fetch(serverUrl() + "/mensajes", {
+    signal: AbortSignal.timeout(15000),
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Codigo": B.codigo },
     body: JSON.stringify({ hilo: timonHilo(), texto: txt, imagen: img || undefined })
@@ -3478,11 +3441,11 @@ function cargarJsonConReintento(url, clave) {
       if (!r.ok) throw new Error("http " + r.status);
       return r.json();
     }).then(function (j) {
-      try { localStorage.setItem(clave, JSON.stringify(j)); } catch (e) {}
+      try { almacen.setItem(clave, JSON.stringify(j)); } catch (e) {}
       return j;
     }).catch(function (err) {
       if (n < 3) return new Promise(function (ok) { setTimeout(ok, 1500 * (n + 1)); }).then(function () { return intento(n + 1); });
-      try { var g = localStorage.getItem(clave); if (g) return JSON.parse(g); } catch (e) {}
+      try { var g = almacen.getItem(clave); if (g) return JSON.parse(g); } catch (e) {}
       throw err;
     });
   }
@@ -3491,6 +3454,8 @@ function cargarJsonConReintento(url, clave) {
 // ---------- arranque ----------
 function boot() {
   storagePrefixMeli();
+  S = load();
+  cargarBuscador();
   applyMapLayout();
   Promise.all([
     cargarJsonConReintento("stores.json", "compras-flores-stores-ultimo-v1"),
@@ -3504,10 +3469,8 @@ function boot() {
     }
     mergeExtra(); applyVendeMap(); dropHidden(); buildGraph();
     initMap(); recompute(true); drawMap(true); showTab();
-    corregirPuntosDeLocalesSumados().then(function (cambio) {
-      if (!cambio) return;
-      recompute(true); drawMap(false); render(); paintDestBar();
-    });
+    window.addEventListener("online", completarDirecciones);
+    completarDirecciones();
     var btnTimon = document.querySelector('#tabs button[data-tab="timon"]');
     if (btnTimon) btnTimon.hidden = true;
     if (ui.tab === "timon") ui.tab = "locales";
@@ -3520,7 +3483,22 @@ function boot() {
     $("tab-ahora").innerHTML = "<div class='card err'><p>No pude cargar la lista de locales. Revisá la conexión y recargá.</p><button data-act='recargarApp'>Reintentar</button></div>";
     var rb = document.querySelector("[data-act='recargarApp']"); if (rb) rb.onclick = function () { location.reload(); };
   });
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(function () {});
+    navigator.serviceWorker.ready.then(reg => {
+      function mapa() { if (navigator.onLine && reg.active) reg.active.postMessage("mapa"); }
+      window.addEventListener("online", mapa);
+      setInterval(mapa, 60000);
+      mapa();
+    });
+  }
+}
+try {
+  const local = ["localhost", "127.0.0.1"].includes(location.hostname);
+  almacen = await abrirPerfil(listaMeli() ? "compras-flores-meli-" : "compras-flores-", local ? serverUrl() : BUSCADOR_URL);
+} catch {
+  $("pendientes").hidden = false;
+  $("pendientes").textContent = "No se pudo abrir el respaldo local. Revisá el espacio y recargá.";
 }
 boot();
 })();

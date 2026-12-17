@@ -1,63 +1,74 @@
 // Service worker: la app abre sin conexión y se actualiza sola cuando hay internet.
 const VERSION = "v52";
 const APP = "compras-flores-app-" + VERSION;
-const TILES = "compras-flores-tiles-" + VERSION;
-const MAX_TILES = 600;
-self.addEventListener("install", (e) => { self.skipWaiting(); });
-self.addEventListener("activate", (e) => {
-  e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k !== APP && k !== TILES) await caches.delete(k);
-    await self.clients.claim();
-  })());
-});
-async function trim(cache) {
-  const keys = await cache.keys();
-  if (keys.length > MAX_TILES) for (const k of keys.slice(0, keys.length - MAX_TILES)) await cache.delete(k);
+const TILES = "compras-flores-tiles";
+const assets = [
+  "./", "index.html", "app.js", "offline.js", "style.css", "manifest.webmanifest",
+  "stores.json", "meli-stores.json", "walk.json", "mapa/lista.json",
+  "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png",
+  "vendor/leaflet.js", "vendor/leaflet.css",
+  ...["layers", "layers-2x", "marker-icon", "marker-icon-2x", "marker-shadow"]
+    .map(name => "vendor/images/" + name + ".png")
+];
+self.addEventListener("install", e => e.waitUntil((async () => {
+  const cache = await caches.open(APP);
+  await cache.addAll(assets.map(file => new Request(file, { cache: "reload" })));
+  await self.skipWaiting();
+})()));
+
+let descarga;
+function completar() {
+  if (!descarga) descarga = descargar().finally(() => { descarga = null; });
+  return descarga;
 }
-self.addEventListener("fetch", (e) => {
+async function descargar() {
+  const app = await caches.open(APP);
+  const lista = await (await app.match("mapa/lista.json")).json();
+  const cache = await caches.open(TILES);
+  const guardados = new Set((await cache.keys()).map(r => r.url));
+  for (const file of lista) {
+    if (!navigator.onLine) return;
+    if (guardados.has(new URL(file, self.location).href)) continue;
+    await new Promise(resolve => setTimeout(resolve, 35));
+    try {
+      const r = await fetch(file, { signal: AbortSignal.timeout(10000) });
+      if (!r.ok || !r.headers.get("Content-Type")?.startsWith("image/png")) return;
+      await cache.put(file, r);
+    } catch { return; }
+  }
+}
+self.addEventListener("activate", e => e.waitUntil((async () => {
+  for (const key of await caches.keys()) {
+    if (key.startsWith("compras-flores-app-") && key !== APP) await caches.delete(key);
+  }
+  await self.clients.claim();
+})()));
+self.addEventListener("message", e => {
+  if (e.data === "mapa") e.waitUntil(completar());
+});
+self.addEventListener("fetch", e => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.hostname.endsWith("tile.openstreetmap.org")) {
+  if (url.hostname === "tile.openstreetmap.org") {
+    // Solo la vista interactiva usa el servidor público. La precarga es propia.
     e.respondWith((async () => {
       const cache = await caches.open(TILES);
-      const hit = await cache.match(req);
-      if (hit) return hit;
-      try {
-        const res = await fetch(req);
-        if (res && (res.ok || res.type === "opaque")) { cache.put(req, res.clone()); trim(cache); }
-        return res;
-      } catch (err) { return new Response("", { status: 504 }); }
+      const local = await cache.match("mapa" + url.pathname);
+      if (navigator.onLine) {
+        try {
+          const r = await fetch(req, { signal: AbortSignal.timeout(1800) });
+          if (r.ok || r.type === "opaque") return r;
+        } catch {}
+      }
+      return local || await caches.match(req) || Response.error();
     })());
-    return;
-  }
-  if (url.origin !== location.origin) return;
-  // Mismo sitio: primero la red (para tomar locales nuevos). Si la señal está floja y tarda
-  // más de 3 segundos, se usa lo guardado y la respuesta de la red actualiza para la próxima.
-  e.respondWith((async () => {
-    const cache = await caches.open(APP);
-    const red = fetch(req, { cache: "no-cache" }).then((res) => {
-      if (res && res.ok) cache.put(req, res.clone());
-      return res;
-    });
-    e.waitUntil(red.catch(() => {}));
-    const guardado = async () => {
+  } else if (url.origin === location.origin && url.href.startsWith(self.registration.scope)) {
+    e.respondWith((async () => {
+      const cache = await caches.open(APP);
       const hit = await cache.match(req, { ignoreSearch: true });
       if (hit) return hit;
-      if (req.mode === "navigate") { const idx = await cache.match("./index.html") || await cache.match("./"); if (idx) return idx; }
-      return null;
-    };
-    const lento = new Promise((ok) => setTimeout(() => ok("lento"), 3000));
-    try {
-      const r = await Promise.race([red, lento]);
-      if (r !== "lento") return r;
-      const hit = await guardado();
-      if (hit) return hit;
-      return await red;
-    } catch (err) {
-      const hit = await guardado();
-      if (hit) return hit;
-      return new Response("Sin conexión", { status: 503 });
-    }
-  })());
+      return fetch(req);
+    })());
+  }
 });

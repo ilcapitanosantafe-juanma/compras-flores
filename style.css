@@ -205,3 +205,4 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 .ordFl{width:44px;min-height:44px;font-size:20px;font-weight:700;border-radius:10px;border:1px solid #1f4fa3;background:#fff;color:#1f4fa3}
 .ordFl[disabled]{opacity:.3}
 .ordSent{display:block;margin-top:4px;min-height:36px;padding:4px 10px;font-size:14px;border-radius:10px;border:1px solid #999;background:#fff;color:#333}
+#pendientes{flex:none;text-align:center;font-size:12px;background:#fff4d6;color:#543c00;padding:2px}

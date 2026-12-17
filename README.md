@@ -14,7 +14,8 @@ Es temporal: se usa cuando Juanma viaja a comprar. No tiene servidor, ni contras
 
 Qué hace: mapa OpenStreetMap, punto azul con tu ubicación, próxima parada con metros, minutos y flecha, ruta por las calles,
 aviso (vibra) al llegar a ~30 m, compras por rubro, lista de rubros a conseguir, "Volver al auto" y resumen de gastos.
-Todo lo que marcás queda guardado en el celular (localStorage), no se sube a ningún lado.
+Antes del viaje abrí la app con buena señal y dejala abierta para descargar el mapa. Si se interrumpe, retoma al volver la señal con la app abierta.
+Los datos quedan en IndexedDB y se mantienen las claves anteriores de localStorage como espejo. Cada perfil respalda locales, gastos, visitas y fotos con su propia cola. El cartel de pendientes cuenta cambios, no mosaicos. El código de Buscar y las conversaciones quedan fuera del respaldo. La app nunca restaura automáticamente. Borrar el almacenamiento del navegador también elimina el acceso al respaldo desde ese teléfono.
 
 ## Cómo agregar locales (20–50)
 
@@ -57,7 +58,7 @@ con Overpass (consulta de `highway` caminable) y simplificar las líneas; pedír
 
 ## Datos y licencias
 
-- Mapa y calles: © colaboradores de OpenStreetMap (ODbL). Los mosaicos vienen de tile.openstreetmap.org (uso liviano; el service worker los guarda en caché).
+- Mapa y calles: © colaboradores de OpenStreetMap (ODbL). La vista con conexión usa tile.openstreetmap.org a demanda. La versión sin señal muestra la geometría de las calles sin nombres. Los PNG propios de zoom 13–18 se generan desde walk.json con Python 3 y Pillow (tools/mapa.py). Al actualizar esas calles usá rutas nuevas para los mosaicos modificados porque la caché persiste entre versiones.
 - Mapa interactivo: Leaflet 1.9.4 (BSD-2), incluido en `vendor/`.
 - Hecho público: el repositorio es público y solo tiene direcciones comerciales públicas. **No guardar claves ni datos de pago acá.**
 
@@ -71,7 +72,7 @@ En **¿Qué es esta foto?**, tocá **Agregar categoría**, escribí un nombre co
 
 El total de cada local es el mayor entre el total del remito y la suma de las categorías. Si falta repartir plata, aparece como **Sin categoría**. Los montos se guardan mientras escribís. Si borrás un monto, las fotos quedan. **Otra categoría** permite anotar un gasto sin cambiar el recorrido. **Copiar resumen** incluye el total, las categorías y el detalle por local.
 
-Las fotos se achican en el celu (máximo 1600 px, JPEG) y se guardan solo ahí (IndexedDB). **Descargar fotos** las junta en un ZIP o abre el menú para compartir si el celu lo permite. Si borrás los datos del navegador o cambiás de celu, perdés el acceso a esas fotos.
+Las fotos se achican en el celu (máximo 1600 px, JPEG) y se guardan en IndexedDB antes de subir. **Descargar fotos** las junta en un ZIP o abre el menú para compartir si el celu lo permite. Si borrás los datos del navegador o cambiás de celu, perdés el acceso a esas fotos.
 
 ## Modo prueba (lejos de Flores)
 
@@ -81,4 +82,4 @@ Si estás lejos de Flores, el mapa muestra la ruta que sale del estacionamiento 
 Sacás una foto de la prenda y elegís:
 - **Búsqueda rápida** (2–3 min, paga por uso): la foto va al servidor del buscador y los resultados aparecen en la app. Pide un código de acceso la primera vez (queda guardado en el celu).
 - **Mandar a Timón** (5–15 min, gratis): abre el menú de compartir con la foto para mandarla al chat de Timón; si el celu no puede, la descarga.
-Los proveedores que sumás al recorrido quedan solo en este celu (no cambian `stores.json`).
+Los proveedores que sumás al recorrido se guardan por perfil (no cambian `stores.json`).
