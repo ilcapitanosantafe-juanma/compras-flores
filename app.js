@@ -962,6 +962,12 @@ function initMap() {
   map.setView([p.lat, p.lng], 16);
   map.attributionControl.setPrefix(false);
   map.on("dragstart", function () { if (ui.gpsOn && ui.follow) { ui.follow = false; $("centerBtn").hidden = false; } });
+  map.on("click", function (e) {
+    if (!ui.ubicarTocando) return;
+    var s = storeById(ui.ubicarTocando);
+    guardarPuntoLocal(ui.ubicarTocando, e.latlng.lat, e.latlng.lng, "");
+    B.msg = "Listo, marqué " + (s ? s.nombre : "el local") + " en el mapa.";
+  });
 }
 function pinColor(s) { var l = lookingFor(s)[0]; var i = l ? rubros().indexOf(l) : 0; return PALETTE[(i < 0 ? 0 : i) % PALETTE.length]; }
 function drawMap(fit) {
@@ -1646,7 +1652,7 @@ function quickSearch() {
   B.msg = "Mandando la foto…"; render();
   var photo = B.photo, nota = B.nota;
   blobToDataUrl(photo.blob).then(function (img) {
-    return fetch(serverUrl() + "/buscar", { signal: AbortSignal.timeout(20000), method: "POST", headers: { "Content-Type": "application/json", "X-Codigo": B.codigo }, body: JSON.stringify({ imagen: img, nota: nota }) });
+    return fetch(serverUrl() + "/buscar", { signal: AbortSignal.timeout(20000), method: "POST", headers: { "Content-Type": "application/json", "X-Codigo": B.codigo }, body: JSON.stringify({ imagen: img, nota: nota, perfil: listaMeli() ? 'meli' : 'juanma' }) });
   }).then(function (r) {
     return r.json().catch(function () { return {}; }).then(function (j) { return { st: r.status, j: j }; });
   }).then(function (x) {
@@ -1875,9 +1881,52 @@ function addResultToRoute(jobId, i) {
     B.msg = sinMapa ? ("Sumé " + r.nombre + " a la lista. No lo pude ubicar en el mapa.") : ("Sumé " + r.nombre + " al recorrido (" + bCatText(cats) + ").");
     refresh(); drawMap(false);
   }
-  if (tienePunto(r)) put(Number(r.lat), Number(r.lng));
-  else put(null, null, true);
-  completarDirecciones();
+  if (tienePunto(r)) { put(Number(r.lat), Number(r.lng)); completarDirecciones(); return; }
+  // Sin punto: le pide al buscador que busque la dirección (Instagram, Avellaneda a un Toque, web) y la ubique en Flores.
+  B.msg = "Sumando " + r.nombre + "… busco su dirección."; render();
+  pedirUbicacion({ nombre: r.nombre, direccion: r.direccion || "", instagram: r.instagram || "", avellaneda: r.avellaneda || "", web: r.web || "", link: r.link || "" }).then(function (u) {
+    if (u && Number.isFinite(u.lat) && Number.isFinite(u.lng)) {
+      if (!r.direccion && u.direccion) r.direccion = u.direccion;
+      r.lat = u.lat; r.lng = u.lng;
+      put(u.lat, u.lng);
+    } else if (r.direccion && calleYNumero(r.direccion) && navigator.onLine) {
+      return buscarPunto(calleYNumero(r.direccion)).catch(function () { return null; }).then(function (p) {
+        if (p) { r.lat = p.lat; r.lng = p.lng; put(p.lat, p.lng); }
+        else sinUbicar(put, r);
+      });
+    } else sinUbicar(put, r);
+  });
+}
+function pedirUbicacion(datos) {
+  if (!navigator.onLine || !B.codigo) return Promise.resolve(null);
+  return fetch(serverUrl() + "/ubicar", { signal: AbortSignal.timeout(25000), method: "POST", headers: { "Content-Type": "application/json", "X-Codigo": B.codigo }, body: JSON.stringify(datos) })
+    .then(function (x) { return x.ok ? x.json() : null; }).catch(function () { return null; });
+}
+function sinUbicar(put, r) {
+  put(null, null, true);
+  B.sinUbicar = r.agregado;
+  B.msg = "Sumé " + r.nombre + " a la lista, pero no encontré su dirección. Podés ubicarlo tocando el mapa o escribiendo la calle.";
+  refresh(); drawMap(false);
+}
+function guardarPuntoLocal(id, lat, lng, direccion) {
+  var l = loadExtra(), s = l.filter(function (x) { return x.id === id; })[0];
+  if (s) { s.lat = lat; s.lng = lng; if (direccion && !s.direccion) s.direccion = direccion; delete s.pendiente; s.manual = true; saveExtra(l); }
+  var vivo = storeById(id);
+  if (vivo) { vivo.lat = lat; vivo.lng = lng; if (direccion && !vivo.direccion) vivo.direccion = direccion; delete vivo.pendiente; vivo.manual = true; sincronizarDestinoConLocal(vivo); }
+  B.sinUbicar = null; ui.ubicarTocando = null; pintarAvisoUbicar();
+  refresh(); drawMap(false);
+}
+function pintarAvisoUbicar() {
+  var a = $("avisoUbicar");
+  if (!ui.ubicarTocando) { if (a) a.hidden = true; return; }
+  if (!a) {
+    a = document.createElement("div"); a.id = "avisoUbicar";
+    a.style.cssText = "position:absolute;left:10px;right:10px;top:10px;z-index:1200;background:#fff;border-radius:12px;padding:10px 12px;box-shadow:0 2px 10px rgba(0,0,0,.25);font-weight:600";
+    $("map").parentNode.appendChild(a);
+  }
+  var s = storeById(ui.ubicarTocando);
+  a.innerHTML = "Tocá el mapa donde está " + esc(s ? s.nombre : "el local") + " <button type='button' class='small' data-act='ubicarCancelar'>Cancelar</button>";
+  a.hidden = false;
 }
 function deleteStore(id) {
   var s = storeById(id);
@@ -1977,7 +2026,7 @@ function pickHtml(job, r, i) {
 function resultHtml(job, r, i) {
   var link = /^https?:\/\//i.test(r.link || "") ? r.link : "";
   var where = r.en_flores ? "En Flores" + (r.direccion ? ": " + r.direccion : "") : (r.direccion || "");
-  var canMap = (r.lat !== null && r.lat !== undefined && isFinite(r.lat)) || !!r.direccion;
+  var canMap = true; // Siempre se puede sumar: si falta la ubicación, se busca al sumar o se marca a mano.
   return "<div class='res'><div class='rn'><span class='num'>" + (i + 1) + "</span>" + esc(r.nombre) + "</div>" +
     (r.vende ? "<p>" + esc(r.vende) + "</p>" : "") + (r.parecido ? "<p class='muted'>Parecido: " + esc(r.parecido) + "</p>" : "") +
     (r.precio ? "<p><b>Precio:</b> " + esc(r.precio) + "</p>" : "") + (r.minimo ? "<p><b>Mínimo:</b> " + esc(r.minimo) + "</p>" : "") +
@@ -1997,6 +2046,12 @@ function renderBuscar() {
     if (B.askCode) h += "<div class='card warn'><p>Poné el código de acceso del buscador (se carga una sola vez y queda en este celu).</p><input id='bCodigo' type='password' autocomplete='off' value='" + esc(B.codigoTmp || "") + "'><button class='big' data-act='bCode'>Guardar y buscar</button></div>";
   }
   if (B.msg) h += "<div class='card ok'><p>" + esc(B.msg) + "</p></div>";
+  if (B.sinUbicar && storeById(B.sinUbicar) && !tienePunto(storeById(B.sinUbicar))) {
+    h += "<div class='card'><button class='big' data-act='ubicarMapa' data-id='" + esc(B.sinUbicar) + "'>Marcarlo tocando el mapa</button>" +
+      "<label class='f' for='ubicarCalle'>O escribí la calle y el número</label><input id='ubicarCalle' type='text' placeholder='Ej: Bacacay 2960'>" +
+      "<button class='big quiet' data-act='ubicarCalle' data-id='" + esc(B.sinUbicar) + "'>Ubicar por la calle</button>" +
+      (B.ubicarMsg ? "<p class='muted'>" + esc(B.ubicarMsg) + "</p>" : "") + "</div>";
+  }
   h += "</div>";
   if (false && B.jobs.length) {
     var marked = false;
@@ -3271,6 +3326,32 @@ document.addEventListener("click", function (e) {
       var cat = el.getAttribute("data-c"), idx = B.rubros.indexOf(cat);
       if (idx < 0) B.rubros.push(cat); else B.rubros.splice(idx, 1);
       render(); break;
+    case "ubicarMapa":
+      ui.ubicarTocando = id; B.ubicarMsg = "";
+      ui.tab = "ahora"; showTab();
+      if (map) map.invalidateSize({ pan: true, animate: false });
+      pintarAvisoUbicar();
+      break;
+    case "ubicarCancelar": ui.ubicarTocando = null; pintarAvisoUbicar(); break;
+    case "ubicarCalle":
+      (function () {
+        var inp = $("ubicarCalle"), calle = inp ? inp.value.trim() : "";
+        if (!calle) { B.ubicarMsg = "Escribí la calle y el número."; render(); return; }
+        var sid = id;
+        B.ubicarMsg = "Buscando " + calle + "…"; render();
+        pedirUbicacion({ calle: calle }).then(function (u) {
+          if (u && Number.isFinite(u.lat) && Number.isFinite(u.lng)) return u;
+          return buscarPunto(calle).catch(function () { return null; });
+        }).then(function (p) {
+          if (p && Number.isFinite(p.lat) && Number.isFinite(p.lng)) {
+            var s = storeById(sid);
+            guardarPuntoLocal(sid, p.lat, p.lng, calle);
+            B.ubicarMsg = ""; B.msg = "Listo, ubiqué " + (s ? s.nombre : "el local") + " en " + calle + ".";
+            render();
+          } else { B.ubicarMsg = "No encontré esa calle en Flores. Probá con otra o marcalo tocando el mapa."; render(); }
+        });
+      })();
+      break;
     case "bAdd":
       bReadInputs();
       (function () {
