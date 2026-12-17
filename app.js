@@ -150,7 +150,7 @@ function nombresCats(list) { return (list || []).map(nombreCat); }
 function claveNombre(t) { return String(t || "").trim().replace(/\s+/g, " ").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
 function catsConNombre() {
   var out = [];
-  allRubros().concat(S.catsGastos || []).concat(priorityCats()).concat(["Otros"]).forEach(function (c) { if (c && out.indexOf(c) < 0) out.push(c); });
+  allRubros().concat(S.catsRemoved, S.catsGastos || []).concat(priorityCats()).concat(["Otros"]).forEach(function (c) { if (c && out.indexOf(c) < 0) out.push(c); });
   return out;
 }
 function nombreRepetido(nombre, salvo) {
@@ -287,7 +287,8 @@ var PKEY = "compras-flores-prioridad-v1";
 function loadPriority() { try { return JSON.parse(almacen.getItem(PKEY) || "[]"); } catch (e) { return []; } }
 function savePriority(l) { try { almacen.setItem(PKEY, JSON.stringify(l)); } catch (e) {} }
 function priorityCats() {
-  var all = allRubros().slice();
+  // Las compras históricas siguen en Gastos aunque se quite su categoría.
+  var all = allRubros().filter(function (c) { return S.catsRemoved.indexOf(c) < 0; });
   if (listaMeli()) all = all.filter(function (c) { return c !== "Otros" || rubros().indexOf("Otros") >= 0; });
   var saved = loadPriority().filter(function (c) { return all.indexOf(c) >= 0; });
   all.forEach(function (c) { if (saved.indexOf(c) < 0) saved.push(c); });
@@ -496,7 +497,12 @@ var nuevaCat = null;
 function sumarCategoria(nombre) {
   var c = String(nombre || "").trim().replace(/\s+/g, " ");
   if (!c) return "Escribí el nombre de la categoría.";
-  if (allRubros().indexOf(c) >= 0 || nombreRepetido(c)) return "Ya hay una categoría con ese nombre.";
+  var clave = claveNombre(c);
+  var anterior = S.catsRemoved.find(function (x) {
+    return claveNombre(nombreCat(x)) === clave || claveNombre(x) === clave;
+  });
+  if (anterior) c = anterior;
+  else if (allRubros().indexOf(c) >= 0 || nombreRepetido(c)) return "Ya hay una categoría con ese nombre.";
   if (DATA.rubros.indexOf(c) < 0 && S.catsAdded.indexOf(c) < 0) S.catsAdded.push(c);
   S.catsRemoved = S.catsRemoved.filter(function (x) { return x !== c; });
   save();
@@ -559,6 +565,7 @@ function pintarRenombrar(enfocar) {
   h += "<input id='renNombre' type='text' maxlength='40' autocomplete='off' enterkeyhint='done' value='" + esc(renombrar.texto) + "'>";
   h += "<div id='renError' role='alert' style='color:#a32020;margin-top:6px'>" + esc(renombrar.msg || "") + "</div>";
   h += "<button class='big' type='submit'>Guardar</button></form>";
+  h += "<button class='big danger' type='button' data-act='renEliminar'>Eliminar categoría</button>";
   h += "<button class='big quiet' type='button' data-act='renNo'>Cancelar</button></div>";
   sheet.innerHTML = h;
   sheet.hidden = false;
@@ -568,6 +575,14 @@ function pintarRenombrar(enfocar) {
     input.focus();
     try { input.select(); } catch (err) {}
   }
+}
+function eliminarCategoria() {
+  if (!renombrar) return;
+  var c = renombrar.cat;
+  if (!confirm('¿Eliminar "' + nombreCat(c) + '"? Los gastos ya cargados no se borran.')) return;
+  cerrarRenombrar();
+  if (history.state && history.state.renombrar) history.back();
+  delCat(c);
 }
 function guardarRenombrar() {
   if (!renombrar) return;
@@ -3308,6 +3323,7 @@ document.addEventListener("click", function (e) {
       break;
     case "nuevoGuardar": terminarNuevoLocal(); break;
     case "nuevoCancelar": nuevoLocal = null; $("sheet").hidden = true; break;
+    case "renEliminar": eliminarCategoria(); break;
     case "renNo": cancelarRenombrar(); break;
     case "prioAdd": abrirNuevaCat(); break;
     case "ordenModo": guardarOrdenModo(id); ordenCambio(); $("panel").scrollTop = 0; break;
@@ -3488,6 +3504,7 @@ function boot() {
     navigator.serviceWorker.ready.then(reg => {
       function mapa() { if (navigator.onLine && reg.active) reg.active.postMessage("mapa"); }
       window.addEventListener("online", mapa);
+      navigator.serviceWorker.addEventListener("controllerchange", mapa);
       setInterval(mapa, 60000);
       mapa();
     });

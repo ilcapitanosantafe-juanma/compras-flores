@@ -34,7 +34,7 @@ async function abrirPerfil(prefijo, servidor) {
     tx.objectStore("datos").put(v, k);
     datos.set(k, v);
     // Ni credenciales ni conversaciones ni copias de catálogos van al respaldo.
-    if (/^(app|extra|nombres|vende|prioridad|destinos|destino-activo|proxima|ocultos|tel)-v1$/.test(k.slice(prefijo.length)))
+    if (/^(app|extra|nombres|vende|prioridad|destinos|destino-activo|proxima|ocultos|tel|orden|orden-locales|orden-calles|orden-calles-sentido)-v1$/.test(k.slice(prefijo.length)))
       encolar(tx, "dato", v, k);
   }
   function espejo(k, v) {

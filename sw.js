@@ -1,5 +1,5 @@
 // Service worker: la app abre sin conexión y se actualiza sola cuando hay internet.
-const VERSION = "v52";
+const VERSION = "v53";
 const APP = "compras-flores-app-" + VERSION;
 const TILES = "compras-flores-tiles";
 const assets = [
