@@ -206,3 +206,15 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 .ordFl[disabled]{opacity:.3}
 .ordSent{display:block;margin-top:4px;min-height:36px;padding:4px 10px;font-size:14px;border-radius:10px;border:1px solid #999;background:#fff;color:#333}
 #pendientes{flex:none;text-align:center;font-size:12px;background:#fff4d6;color:#543c00;padding:2px}
+
+/* calles desplegables */
+.ordCalleItem{display:block}
+.ordFila{display:flex;align-items:center;gap:8px}
+.calleTocar{cursor:pointer;min-height:48px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start}
+.calleFlecha{display:inline-block;color:#1f4fa3;font-size:15px;width:14px}
+.calleLocales{margin:2px 0 8px 52px;border-left:3px solid #d6e0f2;padding-left:8px}
+.calleLocal{display:flex;align-items:center;gap:8px;width:100%;min-height:48px;padding:6px 4px;border:0;border-bottom:1px solid #f0f0f0;background:#fff;text-align:left;font:inherit;color:inherit}
+.calleLocal:last-child{border-bottom:0}
+.calleLocalTxt{flex:1;min-width:0}
+.calleLocalTxt b{display:block}
+.calleLocalTxt .muted{display:block;font-size:14px}

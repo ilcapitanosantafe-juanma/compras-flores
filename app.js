@@ -461,18 +461,35 @@ function misLocalesHtml() {
   });
   return h + "</div></div>";
 }
+// Calles desplegadas: solo en memoria, se pierde al cerrar la app.
+var callesAbiertas = {};
+function localesDeCalleHtml(k) {
+  var orden = ordenPorCalles();
+  var h = "<div class='calleLocales'>";
+  orden.forEach(function (id) {
+    var s = storeById(id); if (!s) return;
+    var c = calleYAltura(s.direccion);
+    if ((c ? c.clave : SIN_CALLE) !== k) return;
+    var vst = stOf(id);
+    var estado = vst === "visited" ? "Ya lo visité" : vst === "volver" ? "Tengo que volver" : "";
+    h += "<button type='button' class='calleLocal' data-act='focus' data-id='" + esc(id) + "'><span class='num'>" + (orden.indexOf(id) + 1) + "</span><span class='calleLocalTxt'><b>" + esc(s.nombre) + (estado ? " <span class='tag'>" + estado + "</span>" : "") + "</b><span class='muted'>" + esc(s.direccion || "sin dirección") + "</span></span></button>";
+  });
+  return h + "</div>";
+}
 function callesHtml() {
   var info = callesDetectadas(), sent = sentidoCalles();
   var cuenta = {};
   stores().forEach(function (s) { var c = calleYAltura(s.direccion); var k = c ? c.clave : SIN_CALLE; cuenta[k] = (cuenta[k] || 0) + 1; });
-  var h = "<div class='card ordenLista'><h2>Calles</h2><p class='muted'>Arrastrá desde ☰ o usá ↑ ↓ para ordenar las calles. En cada calle, los locales van por altura.</p><div class='ordList' id='ordCalles' data-tipo='calles'>";
+  var h = "<div class='card ordenLista'><h2>Calles</h2><p class='muted'>Tocá una calle para ver sus locales. Arrastrá desde ☰ o usá ↑ ↓ para ordenar las calles. En cada calle, los locales van por altura.</p><div class='ordList' id='ordCalles' data-tipo='calles'>";
   info.orden.forEach(function (k, i) {
-    var n = cuenta[k] || 0;
-    h += "<div class='ordItem' data-id='" + esc(k) + "'><span class='ordGrip' aria-hidden='true'>☰</span><span class='num'>" + (i + 1) + "</span>" +
-      "<span class='ordTxt'><b>" + esc(info.nombres[k] || k) + "</b><span class='muted'>" + n + (n === 1 ? " local" : " locales") + "</span>";
+    var n = cuenta[k] || 0, abierta = !!callesAbiertas[k];
+    h += "<div class='ordItem ordCalleItem" + (abierta ? " abierta" : "") + "' data-id='" + esc(k) + "'><div class='ordFila'><span class='ordGrip' aria-hidden='true'>☰</span><span class='num'>" + (i + 1) + "</span>" +
+      "<span class='ordTxt calleTocar' data-act='calleToggle' data-id='" + esc(k) + "' role='button' aria-expanded='" + abierta + "'><b><span class='calleFlecha' aria-hidden='true'>" + (abierta ? "▾" : "▸") + "</span> " + esc(info.nombres[k] || k) + "</b><span class='muted'>" + n + (n === 1 ? " local" : " locales") + "</span>";
     if (k !== SIN_CALLE) h += "<button type='button' class='ordSent' data-act='ordSentido' data-id='" + esc(k) + "' aria-label='Cambiar sentido'>" + (sent[k] ? "↓ mayor a menor" : "↑ menor a mayor") + "</button>";
     h += "</span>";
     h += flechasHtml("calles", k, i, info.orden.length) + "</div>";
+    if (abierta) h += localesDeCalleHtml(k);
+    h += "</div>";
   });
   return h + "</div></div>";
 }
@@ -3330,6 +3347,7 @@ document.addEventListener("click", function (e) {
     case "ordSubir": moverEnOrden(el.getAttribute("data-tipo"), id, -1); break;
     case "ordBajar": moverEnOrden(el.getAttribute("data-tipo"), id, 1); break;
     case "ordSentido": cambiarSentidoCalle(id); break;
+    case "calleToggle": if (callesAbiertas[id]) delete callesAbiertas[id]; else callesAbiertas[id] = true; render(); break;
     case "nuevaCatNo": cancelarNuevaCat(); break;
     case "delStore": e.stopPropagation(); deleteStore(id); break;
     case "visited": e.stopPropagation(); openVisita(id); break;
