@@ -114,11 +114,6 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 .gItem select{width:100%;min-height:48px;font-size:17px;padding:8px;border:1px solid #c9c4ba;border-radius:10px;background:#fff}
 .gItem .small{margin-top:6px}
 
-.prioRow{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
-.prioChip{display:inline-flex;align-items:center;gap:6px;min-height:48px;padding:8px 12px;font-size:16px;font-weight:600;border-radius:999px;border:1px solid #1f4fa3;background:#fff;color:#1f4fa3;touch-action:none;user-select:none}
-.prioChip .num{background:#1f4fa3;color:#fff}
-.prioChip.dragging{transform:scale(1.08);box-shadow:0 10px 22px rgba(0,0,0,.28);background:#fff;opacity:1}
-.prioGhost{display:inline-block;border:2px dashed #1f4fa3;border-radius:999px;background:#e8eef8;box-sizing:border-box}
 .row .lnk{display:inline-block;margin-top:4px;margin-right:8px}
 
 .gpsNote{position:absolute;left:10px;right:10px;top:10px;z-index:800;background:#fff;color:#1a1a1a;border-radius:12px;padding:10px 12px;font-size:15px;box-shadow:0 2px 8px rgba(0,0,0,.2)}
@@ -173,9 +168,7 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 .chatPick{background:#fff;color:#1f4fa3;border:2px solid #1f4fa3}
 .chatSend{background:#1f4fa3;color:#fff}
 
-.prioChip .lapiz{font-size:13px;opacity:.55;margin-left:2px}
 
-.prioAdd{display:block;margin-top:12px;min-height:48px;font-size:16px;font-weight:600;border-style:dashed}
 
 .totalCard{cursor:pointer}
 .totalHead{display:flex;justify-content:space-between;align-items:center;gap:10px}
@@ -218,3 +211,10 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 .calleLocalTxt{flex:1;min-width:0}
 .calleLocalTxt b{display:block}
 .calleLocalTxt .muted{display:block;font-size:14px}
+
+.prio select{width:100%;min-height:46px;font-size:16px}
+.prio .ordItem{gap:4px}
+.prio .num{flex:none;margin:0}
+.prio .ordTxt{overflow-wrap:anywhere}
+.prio .small{flex:none;min-height:44px;padding:6px 8px}
+.prio h3{font-size:16px;margin:14px 0 4px}

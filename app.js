@@ -139,23 +139,53 @@ function walkPath(from, to) {
 // ---------- datos derivados ----------
 function stores() { return DATA.locales; }
 function storeById(id) { for (var i = 0; i < DATA.locales.length; i++) if (DATA.locales[i].id === id) return DATA.locales[i]; return null; }
-function rubros() { var r = DATA.rubros.concat(S.catsAdded).filter(function (c) { return S.catsRemoved.indexOf(c) < 0; }); return r; }
-function allRubros() { var r = rubros(); S.purchases.forEach(function (p) { if (r.indexOf(p.cat) < 0) r.push(p.cat); }); return r; }
-// Nombre visible de una categoría: la clave interna no cambia, solo la etiqueta que se muestra.
+// Conservamos las claves originales en compras y locales. La primera activa
+// representa a todas las que comparten nombre en los controles y la ruta.
+function clavesActivas() {
+  return DATA.rubros.concat(S.catsAdded).filter(function (c) { return S.catsRemoved.indexOf(c) < 0; });
+}
+function clavesTodas() { return clavesActivas().concat(S.purchases.map(function (p) { return p.cat; })); }
+function claveCat(c) { return claveNombre(nombreCat(c)).replace(/\s/g, ""); }
+function unicasCats(lista) {
+  var vistas = new Set();
+  return lista.filter(function (c) {
+    var k = claveCat(c);
+    if (!k || vistas.has(k)) return false;
+    vistas.add(k);
+    return true;
+  });
+}
+function rubros() { return unicasCats(clavesActivas()); }
+function allRubros() { return unicasCats(clavesTodas()); }
+function grupoCat(c) {
+  var k = claveCat(c);
+  return catsConNombre().filter(function (x) { return claveCat(x) === k; });
+}
+function representantes(lista, opciones) {
+  var porNombre = new Map(opciones.map(function (c) { return [claveCat(c), c]; }));
+  return unicasCats(lista).map(function (c) { return porNombre.get(claveCat(c)) || c; });
+}
+function enLista(lista, c) {
+  var k = claveCat(c);
+  return lista.some(function (x) { return claveCat(x) === k; });
+}
+var nombresPerfil;
 var NKEY = "compras-flores-nombres-v1";
 function loadNombres() { try { var o = JSON.parse(almacen.getItem(NKEY) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; } }
 function saveNombres(m) { try { almacen.setItem(NKEY, JSON.stringify(m)); } catch (e) {} }
-function nombreCat(c) { var m = loadNombres(), n = m[c]; return typeof n === "string" && n.trim() ? n : c; }
-function nombresCats(list) { return (list || []).map(nombreCat); }
+function nombreCat(c) { var n = nombresPerfil[c]; return typeof n === "string" && n.trim() ? n : c; }
+function nombresCats(list) { return unicasCats(list || []).map(nombreCat); }
 function claveNombre(t) { return String(t || "").trim().replace(/\s+/g, " ").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
 function catsConNombre() {
   var out = [];
-  allRubros().concat(S.catsRemoved, S.catsGastos || []).concat(priorityCats()).concat(["Otros"]).forEach(function (c) { if (c && out.indexOf(c) < 0) out.push(c); });
+  clavesTodas().concat(S.catsRemoved, S.catsGastos || []).concat(["Otros"]).forEach(function (c) { if (c && out.indexOf(c) < 0) out.push(c); });
   return out;
 }
 function nombreRepetido(nombre, salvo) {
-  var k = claveNombre(nombre);
-  return catsConNombre().some(function (c) { return c !== salvo && (claveNombre(nombreCat(c)) === k || claveNombre(c) === k); });
+  var k = claveNombre(nombre).replace(/\s/g, "");
+  return catsConNombre().some(function (c) {
+    return (!salvo || claveCat(c) !== claveCat(salvo)) && (claveCat(c) === k || claveNombre(c).replace(/\s/g, "") === k);
+  });
 }
 function stOf(id) { return S.status[id] ? S.status[id].s : "pending"; }
 function gastoHecho(id) {
@@ -178,7 +208,11 @@ function sigueEnRuta(id) {
   }
   return true;
 }
-function missing() { return rubros().filter(function (c) { return !(S.catState[c] && S.catState[c].done); }); }
+function conseguida(c) {
+  var k = claveCat(c);
+  return Object.keys(S.catState).some(function (x) { return S.catState[x].done && claveCat(x) === k; });
+}
+function missing() { return rubros().filter(function (c) { return !conseguida(c); }); }
 function etiquetaVende(s) {
   var v = s.vende || [];
   if (listaMeli() && (!v.length || (v.length === 1 && v[0] === "Otros"))) return "";
@@ -207,7 +241,7 @@ function vendeEditorHtml(s) {
   var actuales = marcadoVende(s) ? (s.vende || []) : [];
   var h = "<p><b>¿Qué vende este proveedor?</b></p><p class='muted'>Marcá lo que vende. Así la prioridad puede ordenar la lista.</p><div class='bcats'>";
   cats.forEach(function (c) {
-    var on = actuales.indexOf(c) >= 0;
+    var on = enLista(actuales, c);
     h += "<button type='button' class='small" + (on ? " selon" : "") + "' data-act='meliVende' data-id='" + esc(s.id) + "' data-c='" + esc(c) + "'>" + (on ? "✓ " : "") + esc(nombreCat(c)) + "</button>";
   });
   return h + "</div>";
@@ -215,8 +249,7 @@ function vendeEditorHtml(s) {
 function toggleMeliVende(id, cat) {
   var s = storeById(id); if (!s || !listaMeli()) return;
   var actuales = marcadoVende(s) ? (s.vende || []).slice() : [];
-  var i = actuales.indexOf(cat);
-  if (i >= 0) actuales.splice(i, 1); else actuales.push(cat);
+  if (enLista(actuales, cat)) actuales = actuales.filter(function (x) { return claveCat(x) !== claveCat(cat); }); else actuales.push(cat);
   var m = loadVendeMap();
   if (!actuales.length) { delete m[s.id]; s.vende = ["Otros"]; }
   else { m[s.id] = actuales; s.vende = actuales.slice(); }
@@ -229,9 +262,9 @@ function toggleMeliVende(id, cat) {
   recompute(true); drawMap(false); render();
   openStoreDetail(id);
 }
-function lookingFor(s) { var m = missing(); return vendeParaRuta(s).filter(function (c) { return m.indexOf(c) >= 0; }); }
-function spentBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.amount; }, 0); }
-function unitsBy(c) { return S.purchases.filter(function (p) { return p.cat === c; }).reduce(function (a, p) { return a + p.qty; }, 0); }
+function lookingFor(s) { var m = missing(); return representantes(vendeParaRuta(s), m).filter(function (c) { return m.indexOf(c) >= 0; }); }
+function spentBy(c) { return S.purchases.filter(function (p) { return claveCat(p.cat) === claveCat(c); }).reduce(function (a, p) { return a + p.amount; }, 0); }
+function unitsBy(c) { return S.purchases.filter(function (p) { return claveCat(p.cat) === claveCat(c); }).reduce(function (a, p) { return a + p.qty; }, 0); }
 var OTROS_GASTO = "otros-gastos";
 function localName(id) {
   if (id === OTROS_GASTO) return "Otros";
@@ -243,11 +276,14 @@ function rememberLocal(id) {
   return S.gastosLocal[id];
 }
 function localAmounts(id) {
-  var rec = S.gastosLocal[id], receipt = rec ? rec.total : null, sum = 0, cats = Object.create(null);
+  var rec = S.gastosLocal[id], receipt = rec ? rec.total : null, sum = 0, cats = Object.create(null), porNombre = new Map();
   S.purchases.forEach(function (p) {
     if (p.storeId !== id) return;
     sum += p.amount;
-    cats[p.cat] = (cats[p.cat] || 0) + p.amount;
+    var k = claveCat(p.cat);
+    if (!porNombre.has(k)) porNombre.set(k, p.cat);
+    var c = porNombre.get(k);
+    cats[c] = (cats[c] || 0) + p.amount;
   });
   return { receipt: receipt, sum: sum, cats: cats, total: Math.max(receipt || 0, sum) };
 }
@@ -286,28 +322,45 @@ function currentStart() {
 var PKEY = "compras-flores-prioridad-v1";
 function loadPriority() { try { return JSON.parse(almacen.getItem(PKEY) || "[]"); } catch (e) { return []; } }
 function savePriority(l) { try { almacen.setItem(PKEY, JSON.stringify(l)); } catch (e) {} }
-function priorityCats() {
-  // Las compras históricas siguen en Gastos aunque se quite su categoría.
-  var all = allRubros().filter(function (c) { return S.catsRemoved.indexOf(c) < 0; });
-  if (listaMeli()) all = all.filter(function (c) { return c !== "Otros" || rubros().indexOf("Otros") >= 0; });
-  var saved = loadPriority().filter(function (c) { return all.indexOf(c) >= 0; });
-  all.forEach(function (c) { if (saved.indexOf(c) < 0) saved.push(c); });
-  return saved;
+function fueraPrioridad() {
+  var fuera = leerJsonLS(PKEY + "-fuera", []);
+  return Array.isArray(fuera) ? fuera : [];
 }
-function catRank(c) {
-  var i = priorityCats().indexOf(c);
+function categoriasOrden() {
+  var activas = rubros();
+  return allRubros().filter(function (c) {
+    return S.catsRemoved.indexOf(c) < 0 && (!listaMeli() || c !== "Otros" || activas.indexOf(c) >= 0);
+  });
+}
+function priorityCats() {
+  var fuera = new Set(fueraPrioridad().map(claveCat));
+  var all = categoriasOrden().filter(function (c) { return !fuera.has(claveCat(c)); });
+  var saved = loadPriority();
+  return representantes((Array.isArray(saved) ? saved : []).concat(all), all)
+    .filter(function (c) { return all.indexOf(c) >= 0; });
+}
+function cambiarPrioridad(c, poner) {
+  var orden = priorityCats().filter(function (x) { return x !== c; });
+  var fuera = fueraPrioridad().filter(function (x) { return claveCat(x) !== claveCat(c); });
+  if (poner) orden.push(c); else fuera.push(c);
+  guardarJsonLS(PKEY + "-fuera", fuera);
+  guardarListaOrden("categoria", orden);
+}
+function catRank(c, orden) {
+  var k = claveCat(c);
+  var i = (orden || priorityCats()).findIndex(function (x) { return claveCat(x) === k; });
   return i < 0 ? 999 : i;
 }
-function storeRank(s) {
+function storeRank(s, orden) {
   var best = 999;
   if (listaMeli() && !marcadoVende(s)) return 999;
-  vendeParaRuta(s).forEach(function (c) { var r = catRank(c); if (r < best) best = r; });
+  vendeParaRuta(s).forEach(function (c) { var r = catRank(c, orden); if (r < best) best = r; });
   return best;
 }
 function planByPriority(start, elig) {
-  var groups = {};
+  var groups = {}, orden = priorityCats();
   elig.forEach(function (s) {
-    var r = storeRank(s);
+    var r = storeRank(s, orden);
     (groups[r] || (groups[r] = [])).push(s);
   });
   var ranks = Object.keys(groups).map(Number).sort(function (a, b) { return a - b; });
@@ -325,8 +378,9 @@ function orderedStores() {
   var start = cache.start || currentStart();
   var route = cache.route || [];
   var rest = stores().filter(function (s) { return route.indexOf(s) < 0; });
+  var orden = priorityCats();
   rest.sort(function (a, b) {
-    var d = storeRank(a) - storeRank(b);
+    var d = storeRank(a, orden) - storeRank(b, orden);
     if (d) return d;
     if (!tienePunto(a) && !tienePunto(b)) return 0;
     if (!tienePunto(a)) return 1;
@@ -336,14 +390,34 @@ function orderedStores() {
   return route.concat(rest);
 }
 function prioHtml() {
-  var cats = priorityCats();
-  var h = "<div class='card prio'><h2>Prioridad de lo que buscás</h2><p class='muted'>Arrastrá los cartelitos. El 1 va primero en la lista y en el mapa.</p><p class='muted'>Tocá un cartelito para cambiarle el nombre.</p><div class='prioRow' id='prioRow'>";
+  var cats = priorityCats(), todas = categoriasOrden();
+  var fuera = todas.filter(function (c) { return cats.indexOf(c) < 0; });
+  var h = "<div class='card prio'><h2>Prioridad de lo que buscás</h2>" +
+    "<select id='prioEditor' aria-label='Crear o editar categoría'><option value=''>Crear o editar categoría…</option>" +
+    "<option value='+'>+ Crear categoría nueva</option>";
+  todas.forEach(function (c) { h += "<option value='" + esc(c) + "'>" + esc(nombreCat(c)) + "</option>"; });
+  h += "</select><p class='muted'>Arrastrá desde ☰ o usá ↑ ↓. El 1 va primero en la lista y en el mapa. Sacar no borra la categoría.</p>" +
+    "<div class='ordList' data-tipo='categoria'>";
   cats.forEach(function (c, i) {
-    h += "<button type='button' class='prioChip' data-cat='" + esc(c) + "' aria-label='" + esc(nombreCat(c)) + ", cambiar nombre'><span class='num'>" + (i + 1) + "</span>" + esc(nombreCat(c)) + "<span class='lapiz' aria-hidden='true'>✎</span></button>";
+    h += "<div class='ordItem' data-id='" + esc(c) + "'><span class='ordGrip' aria-hidden='true'>☰</span><span class='num'>" + (i + 1) + "</span>" +
+      "<b class='ordTxt'>" + esc(nombreCat(c)) + "</b>" + flechasHtml("categoria", c, i, cats.length) +
+      "<button type='button' class='small' data-act='prioSacar' data-id='" + esc(c) + "'>Sacar</button></div>";
   });
-  h += "</div><button type='button' class='small prioAdd' data-act='prioAdd'>+ Agregar categoría</button></div>";
-  return h;
+  h += "</div>";
+  if (fuera.length) h += "<h3>Fuera de la prioridad</h3>";
+  fuera.forEach(function (c) {
+    h += "<div class='row'><span class='ordTxt'>" + esc(nombreCat(c)) + "</span><button type='button' class='small' data-act='prioPoner' data-id='" + esc(c) + "'>Poner</button></div>";
+  });
+  return h + "</div>";
 }
+
+document.addEventListener("change", function (e) {
+  var sel = e.target;
+  if (sel.id !== "prioEditor") return;
+  var c = sel.value, nueva = sel.selectedIndex === 1;
+  sel.selectedIndex = 0;
+  if (nueva) abrirNuevaCat(); else if (c) abrirRenombrar(c);
+});
 
 // ---------- ordenar por: categoría (como siempre), mis locales o calles ----------
 var OKEY = "compras-flores-orden-v1";
@@ -497,8 +571,8 @@ function ordenCardHtml() {
   var m = ordenModo();
   return ordenSelHtml() + (m === "locales" ? misLocalesHtml() : m === "calles" ? callesHtml() : prioHtml());
 }
-function listaOrdenActual(tipo) { return tipo === "calles" ? callesDetectadas().orden.slice() : ordenMisLocales().slice(); }
-function guardarListaOrden(tipo, ids) { if (tipo === "calles") guardarJsonLS(OCKey, ids); else guardarOrdenMisLocales(ids); ordenCambio(); }
+function listaOrdenActual(tipo) { if (tipo === "categoria") return priorityCats(); return tipo === "calles" ? callesDetectadas().orden.slice() : ordenMisLocales().slice(); }
+function guardarListaOrden(tipo, ids) { if (tipo === "categoria") savePriority(ids); else if (tipo === "calles") guardarJsonLS(OCKey, ids); else guardarOrdenMisLocales(ids); ordenCambio(); }
 function ordenCambio() { recompute(true); drawMap(false); render(); paintDestBar(); }
 function moverEnOrden(tipo, clave, paso) {
   var ids = listaOrdenActual(tipo), i = ids.indexOf(clave), j = i + paso;
@@ -518,7 +592,10 @@ function sumarCategoria(nombre) {
   var anterior = S.catsRemoved.find(function (x) {
     return claveNombre(nombreCat(x)) === clave || claveNombre(x) === clave;
   });
-  if (anterior) c = anterior;
+  if (anterior) {
+    c = anterior;
+    S.catsRemoved = S.catsRemoved.filter(function (x) { return claveCat(x) !== claveCat(c); });
+  }
   else if (allRubros().indexOf(c) >= 0 || nombreRepetido(c)) return "Ya hay una categoría con ese nombre.";
   if (DATA.rubros.indexOf(c) < 0 && S.catsAdded.indexOf(c) < 0) S.catsAdded.push(c);
   S.catsRemoved = S.catsRemoved.filter(function (x) { return x !== c; });
@@ -609,7 +686,10 @@ function guardarRenombrar() {
   if (!name) { renombrar.msg = "Escribí el nombre de la categoría."; pintarRenombrar(true); return; }
   if (nombreRepetido(name, renombrar.cat)) { renombrar.msg = "Ya hay una categoría con ese nombre."; pintarRenombrar(true); return; }
   var m = loadNombres();
-  if (name === renombrar.cat) delete m[renombrar.cat]; else m[renombrar.cat] = name;
+  grupoCat(renombrar.cat).forEach(function (c) {
+    if (name === c) delete m[c]; else m[c] = name;
+  });
+  nombresPerfil = m;
   saveNombres(m);
   renombrar = null;
   $("sheet").hidden = true;
@@ -690,9 +770,9 @@ function planHacia(start, pts, end) {
   return best;
 }
 function planByPriorityHasta(start, elig, end) {
-  var groups = {};
+  var groups = {}, orden = priorityCats();
   elig.forEach(function (s) {
-    var r = storeRank(s);
+    var r = storeRank(s, orden);
     (groups[r] || (groups[r] = [])).push(s);
   });
   var ranks = Object.keys(groups).map(Number).sort(function (a, b) { return a - b; });
@@ -902,7 +982,8 @@ function recompute(force) {
   if (proxStore && stOf(prox) === "visited") { saveProxima(null); proxStore = null; prox = ""; }
   if (proxStore && tienePunto(proxStore) && elig.indexOf(proxStore) < 0 && stOf(prox) !== "visited") elig = elig.concat([proxStore]);
   if (dest && dest.modo === "solo") elig = [];
-  var key = [start.src, start.id || "", elig.map(function (s) { return s.id + ":" + storeRank(s); }).join(","), priorityCats().join(","), ui.backToCar ? "car" : "", dest ? dest.id + ":" + dest.modo : "", prox || "", DATA.locales.length, firmaOrden()].join("|");
+  var prioridades = priorityCats();
+  var key = [start.src, start.id || "", elig.map(function (s) { return s.id + ":" + storeRank(s, prioridades); }).join(","), prioridades.join(","), ui.backToCar ? "car" : "", dest ? dest.id + ":" + dest.modo : "", prox || "", DATA.locales.length, firmaOrden()].join("|");
   cache.start = start;
   // El orden sigue la ubicación actual: si el GPS se movió unos 25 m, se vuelve a armar.
   var moved = false;
@@ -1234,9 +1315,7 @@ function saveMark(ids, que) {
     });
   });
 }
-function gastoKey(c) {
-  return (c || "").trim().replace(/\s+/g, " ").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-}
+function gastoKey(c) { return claveCat(c); }
 function gastoCats() {
   var seen = Object.create(null);
   seen.remito = true;
@@ -1502,7 +1581,7 @@ function doNotFound() { var f = focusStore(); if (!f) return; setStatus(f.id, "n
 function openBuy() {
   var f = focusStore(); if (!f) return;
   var l = lookingFor(f), cats = allRubros();
-  var first = l[0] || (f.vende || [])[0] || cats[0];
+  var first = l[0] || representantes(f.vende || [], cats)[0] || cats[0];
   var sheet = $("sheet");
   sheet.innerHTML = "<div class='box'><h2 style='margin:0 0 6px'>Compré en " + esc(f.nombre) + "</h2>" +
     "<label class='f'>¿Qué compraste?</label><select id='bCat'>" + cats.map(function (c) { return "<option value='" + esc(c) + "'" + (c === first ? " selected" : "") + ">" + esc(nombreCat(c)) + "</option>"; }).join("") + "</select>" +
@@ -1538,9 +1617,14 @@ function saveBuy() {
   refresh();
 }
 function backPending(id) { S.status[id] = { s: "pending", t: Date.now() }; save(); ui.msg = ""; refresh(); }
-function toggleCat(c, done) { S.catState[c] = { done: done, t: Date.now() }; save(); refresh(); }
+function toggleCat(c, done) { grupoCat(c).forEach(function (x) { S.catState[x] = { done: done, t: Date.now() }; }); save(); refresh(); }
 function addCat() { var el = $("newCat"); if (sumarCategoria(el.value || "")) return; el.value = ""; refresh(); }
-function delCat(c) { S.catsAdded = S.catsAdded.filter(function (x) { return x !== c; }); if (S.catsRemoved.indexOf(c) < 0) S.catsRemoved.push(c); save(); refresh(); }
+function delCat(c) {
+  var grupo = grupoCat(c);
+  S.catsAdded = S.catsAdded.filter(function (x) { return grupo.indexOf(x) < 0; });
+  grupo.forEach(function (x) { if (S.catsRemoved.indexOf(x) < 0) S.catsRemoved.push(x); });
+  save(); refresh();
+}
 function delPurchase(id) {
   var rs = remFor(id);
   if (rs.length && !confirm("Esta compra tiene " + rs.length + (rs.length === 1 ? " foto" : " fotos") + ". ¿Borrar la compra y sus fotos?")) return;
@@ -1691,7 +1775,7 @@ function bPoll() {
   }, 8000);
 }
 function bCats() {
-  var cats = allRubros().filter(function (c) { return B.rubros.indexOf(c) >= 0; });
+  var cats = allRubros().filter(function (c) { return enLista(B.rubros, c); });
   return cats.length ? cats : [missing()[0] || rubros()[0] || "Otros"];
 }
 function bCatText(cats) {
@@ -1717,11 +1801,11 @@ function catsFromText(text) {
     var n = normCat(c);
     if (n && t.indexOf(n) >= 0 && found.indexOf(c) < 0) found.push(c);
   });
-  return found;
+  return representantes(found, allRubros());
 }
 function rememberCats(cats) {
   cats.forEach(function (c) {
-    if (allRubros().indexOf(c) >= 0) return;
+    if (enLista(allRubros(), c)) return;
     if (S.catsAdded.indexOf(c) < 0) S.catsAdded.push(c);
     S.catsRemoved = S.catsRemoved.filter(function (x) { return x !== c; });
   });
@@ -2009,7 +2093,7 @@ function pickHtml(job, r, i) {
   var cats = allRubros();
   var h = "<p><b>¿Qué vende este proveedor?</b></p><div class='bcats'>";
   cats.forEach(function (c) {
-    var on = B.pick.cats.indexOf(c) >= 0;
+    var on = enLista(B.pick.cats, c);
     h += "<button type='button' class='small" + (on ? " selon" : "") + "' data-act='bPick' data-c='" + esc(c) + "'>" + (on ? "✓ " : "") + esc(nombreCat(c)) + "</button>";
   });
   h += "</div>";
@@ -2057,7 +2141,7 @@ function renderBuscar() {
     var marked = false;
     h += "<label class='f'>Si sumás uno al recorrido, va como (podés marcar varias)</label>" +
       "<div class='bcats' role='group' aria-label='Categorías para sumar al recorrido'>" + allRubros().map(function (c) {
-        var on = B.rubros.indexOf(c) >= 0;
+        var on = enLista(B.rubros, c);
         if (on) marked = true;
         return "<button class='small" + (on ? " selon" : "") + "' data-act='bCat' data-c='" + esc(c) + "' aria-pressed='" + on + "'>" + (on ? "✓ " : "") + esc(nombreCat(c)) + "</button>";
       }).join("") + "</div>";
@@ -2096,11 +2180,11 @@ var fichaCatsAviso = "";
 function fichaCatsHtml(s) {
   var actuales = (s.vende || []).filter(function (c) { return c; });
   var cats = allRubros().slice();
-  actuales.forEach(function (c) { if (cats.indexOf(c) < 0) cats.push(c); });
+  cats = unicasCats(cats.concat(actuales));
   var h = "<p><b>Lo sumaste por:</b> " + (actuales.length ? esc(nombresCats(actuales).join(", ")) : "<span class='muted'>sin categorías</span>") + "</p>" +
     "<p class='muted'>Tocá una categoría para sumarla o sacarla.</p><div class='bcats'>";
   cats.forEach(function (c) {
-    var on = actuales.indexOf(c) >= 0;
+    var on = enLista(actuales, c);
     h += "<button type='button' class='small" + (on ? " selon" : "") + "' data-act='fichaCat' data-id='" + esc(s.id) + "' data-c='" + esc(c) + "'>" + (on ? "✓ " : "") + esc(nombreCat(c)) + "</button>";
   });
   h += "</div>";
@@ -2110,10 +2194,9 @@ function fichaCatsHtml(s) {
 function toggleFichaCat(id, cat) {
   var s = storeById(id); if (!s || listaMeli() || !cat) return;
   var actuales = (s.vende || []).filter(function (c) { return c; });
-  var i = actuales.indexOf(cat);
-  if (i >= 0) {
-    if (actuales.length === 1) { fichaCatsAviso = "Dejá al menos una categoría."; openStoreDetail(id); return; }
-    actuales.splice(i, 1);
+  if (enLista(actuales, cat)) {
+    if (unicasCats(actuales).length === 1) { fichaCatsAviso = "Dejá al menos una categoría."; openStoreDetail(id); return; }
+    actuales = actuales.filter(function (x) { return claveCat(x) !== claveCat(cat); });
   } else actuales.push(cat);
   fichaCatsAviso = "";
   guardarCatsLocal(s, actuales);
@@ -2211,7 +2294,7 @@ function renderAhora() {
 function renderLista() {
   var h = "<div class='card'><h2>Lista de compras</h2><p class='muted'>Tildá lo que ya conseguiste: la ruta se recalcula sola.</p>";
   allRubros().forEach(function (c) {
-    var done = !!(S.catState[c] && S.catState[c].done);
+    var done = conseguida(c);
     h += "<div class='row'><label class='chk l'><input type='checkbox' data-act='cat' data-c='" + esc(c) + "'" + (done ? " checked" : "") + "> <span><b>" + esc(nombreCat(c)) + "</b><span class='muted'>" + (spentBy(c) ? money(spentBy(c)) + unitsLabel(unitsBy(c)) : "sin compras") + "</span></span></label>" +
       (rubros().indexOf(c) >= 0 ? "<button class='small' data-act='delcat' data-c='" + esc(c) + "'>Quitar</button>" : "") + "</div>";
   });
@@ -2668,125 +2751,7 @@ function showLocal(id) {
   render(true); $("panel").scrollTop = 0;
 }
 
-(function () {
-  var drag = null;
-  function chipFrom(t) { return t && t.closest ? t.closest(".prioChip") : null; }
-  function chipsOf(row) { return Array.prototype.filter.call(row.children, function (n) { return n.classList && n.classList.contains("prioChip"); }); }
-  function snapshot(row) {
-    var map = [];
-    chipsOf(row).forEach(function (c) { map.push({ el: c, r: c.getBoundingClientRect() }); });
-    if (drag && drag.ph) map.push({ el: drag.ph, r: drag.ph.getBoundingClientRect() });
-    return map;
-  }
-  function animateFrom(before) {
-    before.forEach(function (item) {
-      if (drag && item.el === drag.chip) return;
-      var now = item.el.getBoundingClientRect();
-      var dx = item.r.left - now.left, dy = item.r.top - now.top;
-      if (!dx && !dy) return;
-      item.el.style.transition = "none";
-      item.el.style.transform = "translate(" + dx + "px," + dy + "px)";
-      item.el.getBoundingClientRect();
-      item.el.style.transition = "transform .18s ease";
-      item.el.style.transform = "";
-    });
-  }
-  function lift() {
-    if (!drag || drag.lifted) return;
-    var chip = drag.chip, row = chip.parentNode;
-    var r = chip.getBoundingClientRect();
-    var ph = document.createElement("span");
-    ph.className = "prioGhost";
-    ph.style.width = r.width + "px";
-    ph.style.height = r.height + "px";
-    row.insertBefore(ph, chip);
-    drag.ph = ph;
-    drag.lifted = true;
-    drag.moved = true;
-    drag.offX = drag.x - r.left;
-    drag.offY = drag.y - r.top;
-    chip.classList.add("dragging");
-    chip.style.position = "fixed";
-    chip.style.left = r.left + "px";
-    chip.style.top = r.top + "px";
-    chip.style.width = r.width + "px";
-    chip.style.height = r.height + "px";
-    chip.style.zIndex = "40";
-    chip.style.margin = "0";
-    chip.style.pointerEvents = "none";
-    if (navigator.vibrate) try { navigator.vibrate(12); } catch (e) {}
-  }
-  function place(x, y) {
-    var chip = drag.chip;
-    chip.style.left = (x - drag.offX) + "px";
-    chip.style.top = (y - drag.offY - 26) + "px";
-    var row = $("prioRow"); if (!row || !drag.ph) return;
-    var before = snapshot(row);
-    var items = chipsOf(row).filter(function (c) { return c !== chip; });
-    var target = null, putBefore = true;
-    for (var i = 0; i < items.length; i++) {
-      var rc = items[i].getBoundingClientRect();
-      var cx = rc.left + rc.width / 2, cy = rc.top + rc.height / 2;
-      if (y < rc.top - 4) { target = items[i]; putBefore = true; break; }
-      if (y > rc.bottom + 4) continue;
-      if (x < cx) { target = items[i]; putBefore = true; break; }
-      target = items[i]; putBefore = false;
-    }
-    if (!target) row.appendChild(drag.ph);
-    else row.insertBefore(drag.ph, putBefore ? target : target.nextSibling);
-    animateFrom(before);
-  }
-  document.addEventListener("pointerdown", function (e) {
-    var chip = chipFrom(e.target);
-    if (!chip || !chip.closest("#prioRow")) return;
-    drag = { chip: chip, id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, lifted: false, ph: null, timer: null };
-    ui.prioDrag = true;
-    chip.setPointerCapture && chip.setPointerCapture(e.pointerId);
-    drag.timer = setTimeout(lift, 180);
-  });
-  document.addEventListener("pointermove", function (e) {
-    if (!drag || e.pointerId !== drag.id) return;
-    var dist = Math.hypot(e.clientX - drag.x, e.clientY - drag.y);
-    if (!drag.lifted) {
-      if (dist < 10) return;
-      clearTimeout(drag.timer);
-      lift();
-    }
-    e.preventDefault();
-    place(e.clientX, e.clientY);
-  }, { passive: false });
-  function finish(e) {
-    if (!drag || (e && e.pointerId !== drag.id)) return;
-    clearTimeout(drag.timer);
-    var chip = drag.chip, lifted = drag.lifted, ph = drag.ph, toque = !lifted && !!e && e.type === "pointerup";
-    if (lifted && ph && ph.parentNode) ph.parentNode.insertBefore(chip, ph);
-    if (ph && ph.parentNode) ph.parentNode.removeChild(ph);
-    chip.classList.remove("dragging");
-    chip.style.position = "";
-    chip.style.left = "";
-    chip.style.top = "";
-    chip.style.width = "";
-    chip.style.height = "";
-    chip.style.zIndex = "";
-    chip.style.margin = "";
-    chip.style.pointerEvents = "";
-    chip.style.transform = "";
-    drag = null;
-    ui.prioDrag = false;
-    if (!lifted) { render(); if (toque) abrirRenombrar(chip.getAttribute("data-cat")); return; }
-    var row = $("prioRow"); if (!row) return;
-    var order = chipsOf(row).map(function (b) { return b.getAttribute("data-cat"); });
-    savePriority(order);
-    recompute(true);
-    drawMap(false);
-    render();
-  }
-  document.addEventListener("pointerup", finish);
-  document.addEventListener("pointercancel", finish);
-  document.addEventListener("touchend", function () { if (drag) finish(null); }, { passive: true });
-})();
-
-// Arrastrar filas de «Mis locales» o de «Calles» desde ☰ (anda con el dedo en Android).
+// Arrastre compartido por los tres modos de orden.
 (function () {
   var d = null, scrollTimer = null;
   function itemsOf(list) { return Array.prototype.filter.call(list.children, function (n) { return n.classList && n.classList.contains("ordItem"); }); }
@@ -3323,6 +3288,7 @@ document.addEventListener("click", function (e) {
     case "bCode": bReadInputs(); saveCode(); break;
     case "bDiscard": bDiscard(); break;
     case "bCat":
+      B.rubros = representantes(B.rubros, allRubros());
       var cat = el.getAttribute("data-c"), idx = B.rubros.indexOf(cat);
       if (idx < 0) B.rubros.push(cat); else B.rubros.splice(idx, 1);
       render(); break;
@@ -3360,7 +3326,7 @@ document.addEventListener("click", function (e) {
         var r = job && job.resultados[i];
         if (!r) return;
         var yaAdd = localYaEnLista(r);
-        var catsIni = yaAdd ? (yaAdd.vende || []).slice() : catsPreview(r).slice();
+        var catsIni = yaAdd ? representantes(yaAdd.vende || [], allRubros()) : catsPreview(r).slice();
         B.pick = { job: id, i: i, cats: catsIni, nueva: false, texto: "" };
         render();
       })();
@@ -3368,6 +3334,7 @@ document.addEventListener("click", function (e) {
     case "bPick":
       if (!B.pick) break;
       (function () {
+        B.pick.cats = representantes(B.pick.cats, allRubros());
         var c = el.getAttribute("data-c"), ix = B.pick.cats.indexOf(c);
         if (ix < 0) B.pick.cats.push(c); else B.pick.cats.splice(ix, 1);
         render();
@@ -3423,7 +3390,8 @@ document.addEventListener("click", function (e) {
     case "nuevoCancelar": nuevoLocal = null; $("sheet").hidden = true; break;
     case "renEliminar": eliminarCategoria(); break;
     case "renNo": cancelarRenombrar(); break;
-    case "prioAdd": abrirNuevaCat(); break;
+    case "prioSacar": cambiarPrioridad(id, false); break;
+    case "prioPoner": cambiarPrioridad(id, true); break;
     case "ordenModo": guardarOrdenModo(id); ordenCambio(); $("panel").scrollTop = 0; break;
     case "ordSubir": moverEnOrden(el.getAttribute("data-tipo"), id, -1); break;
     case "ordBajar": moverEnOrden(el.getAttribute("data-tipo"), id, 1); break;
@@ -3570,6 +3538,7 @@ function cargarJsonConReintento(url, clave) {
 function boot() {
   storagePrefixMeli();
   S = load();
+  nombresPerfil = loadNombres();
   cargarBuscador();
   applyMapLayout();
   Promise.all([
