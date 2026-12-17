@@ -318,6 +318,8 @@ function planByPriority(start, elig) {
   return route;
 }
 function orderedStores() {
+  var eleg = ordenElegido();
+  if (eleg) return ordenarSegunElegido(stores(), eleg);
   var start = cache.start || currentStart();
   var route = cache.route || [];
   var rest = stores().filter(function (s) { return route.indexOf(s) < 0; });
@@ -340,6 +342,152 @@ function prioHtml() {
   h += "</div><button type='button' class='small prioAdd' data-act='prioAdd'>+ Agregar categoría</button></div>";
   return h;
 }
+
+// ---------- ordenar por: categoría (como siempre), mis locales o calles ----------
+var OKEY = "compras-flores-orden-v1";
+var OLKEY = "compras-flores-orden-locales-v1";
+var OCKey = "compras-flores-orden-calles-v1";
+var ORKEY = "compras-flores-orden-calles-sentido-v1";
+function leerJsonLS(k, def) { try { var o = JSON.parse(localStorage.getItem(k) || "null"); return o == null ? def : o; } catch (e) { return def; } }
+function guardarJsonLS(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function ordenModo() { var m = leerJsonLS(OKEY, "categoria"); return m === "locales" || m === "calles" ? m : "categoria"; }
+function guardarOrdenModo(m) { guardarJsonLS(OKEY, m); }
+function ordenGuardadoLocales() { var o = leerJsonLS(OLKEY, []); return Array.isArray(o) ? o : []; }
+
+// Orden de «Mis locales»: lo que ella ordenó, después los locales nuevos al final.
+// Gudaima va al final «para la vuelta» solo si ella nunca lo movió.
+function ordenMisLocales() {
+  var guardado = ordenGuardadoLocales();
+  var ids = stores().map(function (s) { return s.id; });
+  var out = guardado.filter(function (id, i) { return ids.indexOf(id) >= 0 && guardado.indexOf(id) === i; });
+  ids.forEach(function (id) { if (out.indexOf(id) < 0) out.push(id); });
+  var gud = out.filter(function (id) { var s = storeById(id); return s && esGudaima(s) && guardado.indexOf(id) < 0; });
+  if (gud.length) out = out.filter(function (id) { return gud.indexOf(id) < 0; }).concat(gud);
+  return out;
+}
+function guardarOrdenMisLocales(ids) { guardarJsonLS(OLKEY, ids); }
+
+// Calle y número de una dirección: "Av. Avellaneda 3391", "Helguera 656, local 1", "Concordia 441, local A".
+function calleYAltura(dir) {
+  var t = String(dir || "").replace(/\s+/g, " ").trim();
+  if (!t) return null;
+  var re = /([A-Za-zÁÉÍÓÚÜÑáéíóúüñ.]+(?:\s+[A-Za-zÁÉÍÓÚÜÑáéíóúüñ.]+){0,4})\s+(\d{1,5})\b/g, m;
+  while ((m = re.exec(t))) {
+    var calle = m[1].trim();
+    var partes = calle.split(/\s+/);
+    while (partes.length && /^(local|piso|locales|dto|depto)$/i.test(partes[partes.length - 1].replace(/\./g, ""))) partes.pop();
+    // Si antes hay una coma o guion, nos quedamos con lo que sigue.
+    calle = partes.join(" ");
+    var corte = calle.split(/[,;\-–]/).pop().trim();
+    if (corte) calle = corte;
+    var clave = claveNombre(calle).replace(/\./g, "").replace(/^(av|avenida|avda)\s+/, "").replace(/\s+/g, " ").trim();
+    if (!clave || /^(local|piso)$/.test(clave)) continue;
+    var nombre = calle.replace(/^(av\.?|avenida|avda\.?)\s+/i, "Av. ");
+    nombre = nombre.charAt(0).toUpperCase() + nombre.slice(1);
+    return { clave: clave, nombre: nombre, n: parseInt(m[2], 10) };
+  }
+  return null;
+}
+var SIN_CALLE = "__sin_calle__";
+function callesDetectadas() {
+  var vistas = [], nombres = {};
+  stores().forEach(function (s) {
+    var c = calleYAltura(s.direccion);
+    var k = c ? c.clave : SIN_CALLE;
+    if (vistas.indexOf(k) < 0) { vistas.push(k); nombres[k] = c ? c.nombre : "Sin calle"; }
+  });
+  var guardado = leerJsonLS(OCKey, []);
+  if (!Array.isArray(guardado)) guardado = [];
+  var out = guardado.filter(function (k, i) { return vistas.indexOf(k) >= 0 && guardado.indexOf(k) === i; });
+  vistas.forEach(function (k) { if (out.indexOf(k) < 0) out.push(k); });
+  // «Sin calle» siempre al final si no lo movió a mano.
+  if (out.indexOf(SIN_CALLE) >= 0 && guardado.indexOf(SIN_CALLE) < 0) { out = out.filter(function (k) { return k !== SIN_CALLE; }); out.push(SIN_CALLE); }
+  return { orden: out, nombres: nombres };
+}
+function sentidoCalles() { var o = leerJsonLS(ORKEY, {}); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; }
+function ordenPorCalles() {
+  var info = callesDetectadas(), sent = sentidoCalles(), idx = {};
+  stores().forEach(function (s, i) { idx[s.id] = i; });
+  return stores().slice().sort(function (a, b) {
+    var ca = calleYAltura(a.direccion), cb = calleYAltura(b.direccion);
+    var ka = ca ? ca.clave : SIN_CALLE, kb = cb ? cb.clave : SIN_CALLE;
+    var d = info.orden.indexOf(ka) - info.orden.indexOf(kb);
+    if (d) return d;
+    if (ka === SIN_CALLE) return idx[a.id] - idx[b.id];
+    var n = ca.n - cb.n;
+    if (sent[ka]) n = -n;
+    return n || (idx[a.id] - idx[b.id]);
+  }).map(function (s) { return s.id; });
+}
+function ordenElegido() {
+  var m = ordenModo();
+  if (m === "locales") return ordenMisLocales();
+  if (m === "calles") return ordenPorCalles();
+  return null;
+}
+function firmaOrden() {
+  var o = ordenElegido();
+  return ordenModo() + (o ? ":" + o.join(",") : "");
+}
+function gudaimaOrdenadaAMano() { var g = ordenGuardadoLocales(); return g.some(function (id) { var s = storeById(id); return s && esGudaima(s); }); }
+function ordenarSegunElegido(list, ids) {
+  return list.slice().sort(function (a, b) { return ids.indexOf(a.id) - ids.indexOf(b.id); });
+}
+
+function ordenSelHtml() {
+  var m = ordenModo();
+  var ops = [["categoria", "Categoría"], ["locales", "Mis locales"], ["calles", "Calles"]];
+  var h = "<div class='card ordenCard'><h2>Ordenar por</h2><div class='ordenSel' role='group' aria-label='Ordenar por'>";
+  ops.forEach(function (o) {
+    h += "<button type='button' class='ordenOp" + (m === o[0] ? " on" : "") + "' data-act='ordenModo' data-id='" + o[0] + "' aria-pressed='" + (m === o[0]) + "'>" + o[1] + "</button>";
+  });
+  return h + "</div></div>";
+}
+function flechasHtml(tipo, clave, i, total) {
+  return "<span class='ordFlechas'><button type='button' class='ordFl' data-act='ordSubir' data-tipo='" + tipo + "' data-id='" + esc(clave) + "' aria-label='Subir'" + (i === 0 ? " disabled" : "") + ">↑</button>" +
+    "<button type='button' class='ordFl' data-act='ordBajar' data-tipo='" + tipo + "' data-id='" + esc(clave) + "' aria-label='Bajar'" + (i === total - 1 ? " disabled" : "") + ">↓</button></span>";
+}
+function misLocalesHtml() {
+  var ids = ordenMisLocales();
+  var h = "<div class='card ordenLista'><h2>Mis locales</h2><p class='muted'>Arrastrá desde ☰ o usá ↑ ↓. El 1 va primero en la lista y en el mapa.</p><div class='ordList' id='ordLocales' data-tipo='locales'>";
+  ids.forEach(function (id, i) {
+    var s = storeById(id); if (!s) return;
+    var vst = stOf(id);
+    h += "<div class='ordItem' data-id='" + esc(id) + "'><span class='ordGrip' aria-hidden='true'>☰</span><span class='num'>" + (i + 1) + "</span>" +
+      "<span class='ordTxt'><b>" + esc(s.nombre) + (vst === "visited" ? " <span class='tag'>visitado</span>" : "") + "</b><span class='muted'>" + esc(s.direccion) + "</span></span>" +
+      flechasHtml("locales", id, i, ids.length) + "</div>";
+  });
+  return h + "</div></div>";
+}
+function callesHtml() {
+  var info = callesDetectadas(), sent = sentidoCalles();
+  var cuenta = {};
+  stores().forEach(function (s) { var c = calleYAltura(s.direccion); var k = c ? c.clave : SIN_CALLE; cuenta[k] = (cuenta[k] || 0) + 1; });
+  var h = "<div class='card ordenLista'><h2>Calles</h2><p class='muted'>Arrastrá desde ☰ o usá ↑ ↓ para ordenar las calles. En cada calle, los locales van por altura.</p><div class='ordList' id='ordCalles' data-tipo='calles'>";
+  info.orden.forEach(function (k, i) {
+    var n = cuenta[k] || 0;
+    h += "<div class='ordItem' data-id='" + esc(k) + "'><span class='ordGrip' aria-hidden='true'>☰</span><span class='num'>" + (i + 1) + "</span>" +
+      "<span class='ordTxt'><b>" + esc(info.nombres[k] || k) + "</b><span class='muted'>" + n + (n === 1 ? " local" : " locales") + "</span>";
+    if (k !== SIN_CALLE) h += "<button type='button' class='ordSent' data-act='ordSentido' data-id='" + esc(k) + "' aria-label='Cambiar sentido'>" + (sent[k] ? "↓ mayor a menor" : "↑ menor a mayor") + "</button>";
+    h += "</span>";
+    h += flechasHtml("calles", k, i, info.orden.length) + "</div>";
+  });
+  return h + "</div></div>";
+}
+function ordenCardHtml() {
+  var m = ordenModo();
+  return ordenSelHtml() + (m === "locales" ? misLocalesHtml() : m === "calles" ? callesHtml() : prioHtml());
+}
+function listaOrdenActual(tipo) { return tipo === "calles" ? callesDetectadas().orden.slice() : ordenMisLocales().slice(); }
+function guardarListaOrden(tipo, ids) { if (tipo === "calles") guardarJsonLS(OCKey, ids); else guardarOrdenMisLocales(ids); ordenCambio(); }
+function ordenCambio() { recompute(true); drawMap(false); render(); paintDestBar(); }
+function moverEnOrden(tipo, clave, paso) {
+  var ids = listaOrdenActual(tipo), i = ids.indexOf(clave), j = i + paso;
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  ids.splice(i, 1); ids.splice(j, 0, clave);
+  guardarListaOrden(tipo, ids);
+}
+function cambiarSentidoCalle(k) { var s = sentidoCalles(); if (s[k]) delete s[k]; else s[k] = true; guardarJsonLS(ORKEY, s); ordenCambio(); }
 
 // ---------- agregar una categoría desde la prioridad ----------
 var nuevaCat = null;
@@ -721,7 +869,7 @@ function recompute(force) {
   if (proxStore && stOf(prox) === "visited") { saveProxima(null); proxStore = null; prox = ""; }
   if (proxStore && tienePunto(proxStore) && elig.indexOf(proxStore) < 0 && stOf(prox) !== "visited") elig = elig.concat([proxStore]);
   if (dest && dest.modo === "solo") elig = [];
-  var key = [start.src, start.id || "", elig.map(function (s) { return s.id + ":" + storeRank(s); }).join(","), priorityCats().join(","), ui.backToCar ? "car" : "", dest ? dest.id + ":" + dest.modo : "", prox || "", DATA.locales.length].join("|");
+  var key = [start.src, start.id || "", elig.map(function (s) { return s.id + ":" + storeRank(s); }).join(","), priorityCats().join(","), ui.backToCar ? "car" : "", dest ? dest.id + ":" + dest.modo : "", prox || "", DATA.locales.length, firmaOrden()].join("|");
   cache.start = start;
   // El orden sigue la ubicación actual: si el GPS se movió unos 25 m, se vuelve a armar.
   var moved = false;
@@ -734,13 +882,24 @@ function recompute(force) {
   if (!same) {
     ui.lastRouteKey = key;
     var rest = proxStore ? elig.filter(function (s) { return s.id !== proxStore.id; }) : elig;
-    var planned = dest && dest.modo === "comprando" ? planByPriorityHasta(proxStore || start, rest, dest) : planByPriority(proxStore || start, rest);
+    var elegOrd = ordenElegido();
+    var planned;
+    if (ordenModo() !== "categoria") {
+      // En «Mis locales» y «Calles» un local sin dirección en el mapa igual sigue el orden elegido.
+      stores().forEach(function (x) { if (!tienePunto(x) && sigueEnRuta(x.id) && lookingFor(x).length > 0 && rest.indexOf(x) < 0) rest = rest.concat([x]); });
+    }
+    if (elegOrd) {
+      // Mis locales / Calles: el orden lo elige ella; el GPS no lo reordena.
+      planned = ordenarSegunElegido(rest, elegOrd);
+    } else planned = dest && dest.modo === "comprando" ? planByPriorityHasta(proxStore || start, rest, dest) : planByPriority(proxStore || start, rest);
     cache.route = proxStore && !(dest && dest.modo === "solo") ? [proxStore].concat(planned) : planned;
     if (start.src === "gps") ui.lastRouteGps = { lat: start.lat, lng: start.lng };
-    cache.route = dejarGudaimaParaLaVuelta(cache.route, proxStore);
+    // Gudaima: en «Mis locales» el orden ya la pone al final salvo que ella la haya movido.
+    if (ordenModo() === "categoria" || (ordenModo() === "locales" && !gudaimaOrdenadaAMano())) cache.route = dejarGudaimaParaLaVuelta(cache.route, proxStore);
   } else {
     var ids = {};
     elig.forEach(function (s) { ids[s.id] = s; });
+    if (ordenModo() !== "categoria") stores().forEach(function (x) { if (!tienePunto(x) && sigueEnRuta(x.id) && lookingFor(x).length > 0) ids[x.id] = x; });
     cache.route = cache.route.filter(function (s) { return ids[s.id]; }).map(function (s) { return ids[s.id]; });
     if (proxStore && cache.route[0] !== proxStore && ids[proxStore.id]) {
       cache.route = [proxStore].concat(cache.route.filter(function (s) { return s.id !== proxStore.id; }));
@@ -1427,6 +1586,10 @@ function storagePrefixMeli() {
   TELKEY = "compras-flores-meli-tel-v1";
   TIMONKEY = "compras-flores-meli-timon-v1";
   TIMONHILO = "compras-flores-meli-timon-hilo-v1";
+  OKEY = "compras-flores-meli-orden-v1";
+  OLKEY = "compras-flores-meli-orden-locales-v1";
+  OCKey = "compras-flores-meli-orden-calles-v1";
+  ORKEY = "compras-flores-meli-orden-calles-sentido-v1";
   S = load();
 }
 var HKEY = "compras-flores-ocultos-v1";
@@ -2564,6 +2727,75 @@ function showLocal(id) {
   document.addEventListener("touchend", function () { if (drag) finish(null); }, { passive: true });
 })();
 
+// Arrastrar filas de «Mis locales» o de «Calles» desde ☰ (anda con el dedo en Android).
+(function () {
+  var d = null, scrollTimer = null;
+  function itemsOf(list) { return Array.prototype.filter.call(list.children, function (n) { return n.classList && n.classList.contains("ordItem"); }); }
+  function lift() {
+    if (!d || d.lifted) return;
+    d.lifted = true;
+    var r = d.item.getBoundingClientRect();
+    d.offY = d.y - r.top;
+    d.item.classList.add("dragging");
+    if (navigator.vibrate) try { navigator.vibrate(12); } catch (e) {}
+    ui.prioDrag = true;
+  }
+  function place(y) {
+    var list = d.item.parentNode; if (!list) return;
+    var items = itemsOf(list).filter(function (n) { return n !== d.item; });
+    var target = null;
+    for (var i = 0; i < items.length; i++) {
+      var r = items[i].getBoundingClientRect();
+      if (y < r.top + r.height / 2) { target = items[i]; break; }
+    }
+    if (target) { if (d.item.nextSibling !== target) list.insertBefore(d.item, target); }
+    else if (list.lastChild !== d.item) list.appendChild(d.item);
+    itemsOf(list).forEach(function (n, i) { var num = n.querySelector(".num"); if (num) num.textContent = String(i + 1); });
+  }
+  function autoScroll(y) {
+    var p = $("panel"); if (!p) return;
+    var r = p.getBoundingClientRect(), dy = 0;
+    if (y < r.top + 50) dy = -10; else if (y > r.bottom - 50) dy = 10;
+    if (!dy) { clearInterval(scrollTimer); scrollTimer = null; return; }
+    if (scrollTimer) return;
+    scrollTimer = setInterval(function () { if (!d || !d.lifted) { clearInterval(scrollTimer); scrollTimer = null; return; } p.scrollTop += dy; place(d.lastY); }, 40);
+  }
+  document.addEventListener("pointerdown", function (e) {
+    var grip = e.target && e.target.closest ? e.target.closest(".ordGrip") : null;
+    if (!grip) return;
+    var item = grip.closest(".ordItem"), list = grip.closest(".ordList");
+    if (!item || !list) return;
+    d = { item: item, list: list, id: e.pointerId, y: e.clientY, lastY: e.clientY, lifted: false, timer: null };
+    try { grip.setPointerCapture(e.pointerId); } catch (err) {}
+    d.timer = setTimeout(lift, 120);
+  });
+  document.addEventListener("pointermove", function (e) {
+    if (!d || e.pointerId !== d.id) return;
+    if (!d.lifted) {
+      if (Math.abs(e.clientY - d.y) < 8) return;
+      clearTimeout(d.timer); lift();
+    }
+    e.preventDefault();
+    d.lastY = e.clientY;
+    place(e.clientY);
+    autoScroll(e.clientY);
+  }, { passive: false });
+  function fin(e) {
+    if (!d || (e && e.pointerId != null && e.pointerId !== d.id)) return;
+    clearTimeout(d.timer);
+    if (scrollTimer) { clearInterval(scrollTimer); scrollTimer = null; }
+    var cur = d; d = null;
+    cur.item.classList.remove("dragging");
+    ui.prioDrag = false;
+    if (!cur.lifted) return;
+    var tipo = cur.list.getAttribute("data-tipo");
+    var ids = itemsOf(cur.list).map(function (n) { return n.getAttribute("data-id"); });
+    guardarListaOrden(tipo, ids);
+  }
+  document.addEventListener("pointerup", fin);
+  document.addEventListener("pointercancel", fin);
+})();
+
 window.addEventListener("popstate", function () {
   if (fichaAbierta) {
     fichaAbierta = false;
@@ -2665,12 +2897,12 @@ function terminarNuevoLocal() {
 }
 
 function renderLocales() {
-  var h = prioHtml() + "<button class='big' data-act='nuevoLocal'>Agregar un local que vi</button><div class='card'><h2>Todos los locales (" + stores().length + ")</h2>";
+  var h = ordenCardHtml() + "<button class='big' data-act='nuevoLocal'>Agregar un local que vi</button><div class='card'><h2>Todos los locales (" + stores().length + ")</h2>";
   orderedStores().forEach(function (s) {
     var i = cache.route.indexOf(s);
     var vst = stOf(s.id);
     var visitBtn = "<button type='button' class='small visit" + (vst === "visited" ? " on" : vst === "volver" ? " volver" : "") + "' data-act='visited' data-id='" + esc(s.id) + "'>" + esc(visitaLabel(s.id)) + "</button>";
-    h += "<div class='swipe'><button type='button' class='swipeDel' data-act='delStore' data-id='" + esc(s.id) + "'>Eliminar</button><div class='row swipeFront' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + etiquetaVende(s) + (i < 0 && sigueEnRuta(s.id) ? " · no hace falta" : "") + (s.manual ? " · agregado a mano" : s.extra ? " · sumado del buscador" : "") + (esGudaima(s) ? " · para la vuelta" : "") + "</span>" + (s.extra ? linksHtml(s.links && s.links.length ? s.links : (s.web ? resultLinks({ link: s.web }) : [])) : "") + "</div>" + visitBtn + "</div></div>";
+    h += "<div class='swipe'><button type='button' class='swipeDel' data-act='delStore' data-id='" + esc(s.id) + "'>Eliminar</button><div class='row swipeFront' data-act='focus' data-id='" + esc(s.id) + "'><div class='l'><b>" + (i >= 0 ? "<span class='num'>" + (i + 1) + "</span>" : "") + esc(s.nombre) + " " + statusTag(s.id) + "</b><span class='muted'>" + esc(s.direccion) + etiquetaVende(s) + (i < 0 && sigueEnRuta(s.id) ? " · no hace falta" : "") + (s.manual ? " · agregado a mano" : s.extra ? " · sumado del buscador" : "") + (esGudaima(s) && ordenModo() !== "calles" && !(ordenModo() === "locales" && gudaimaOrdenadaAMano()) ? " · para la vuelta" : "") + "</span>" + (s.extra ? linksHtml(s.links && s.links.length ? s.links : (s.web ? resultLinks({ link: s.web }) : [])) : "") + "</div>" + visitBtn + "</div></div>";
   });
   h += "</div>";
   if (loadHidden().length) h += "<button class='big quiet' data-act='restoreStores'>Volver a mostrar los locales eliminados</button>";
@@ -3115,6 +3347,10 @@ document.addEventListener("click", function (e) {
     case "nuevoCancelar": nuevoLocal = null; $("sheet").hidden = true; break;
     case "renNo": cancelarRenombrar(); break;
     case "prioAdd": abrirNuevaCat(); break;
+    case "ordenModo": guardarOrdenModo(id); ordenCambio(); $("panel").scrollTop = 0; break;
+    case "ordSubir": moverEnOrden(el.getAttribute("data-tipo"), id, -1); break;
+    case "ordBajar": moverEnOrden(el.getAttribute("data-tipo"), id, 1); break;
+    case "ordSentido": cambiarSentidoCalle(id); break;
     case "nuevaCatNo": cancelarNuevaCat(); break;
     case "delStore": e.stopPropagation(); deleteStore(id); break;
     case "visited": e.stopPropagation(); openVisita(id); break;

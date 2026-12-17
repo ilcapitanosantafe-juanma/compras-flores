@@ -188,3 +188,20 @@ details{margin:10px 0}summary{min-height:44px;display:flex;align-items:center;fo
 .detSuma{border-top:2px solid #1f4fa3;margin-top:6px;padding-top:8px;font-size:18px}
 .detSub b, .detSuma b, .detLocal .detMonto{white-space:nowrap}
 .detSub span{min-width:0}
+
+/* ordenar por: categoría, mis locales o calles */
+.ordenSel{display:flex;gap:8px;margin-top:8px}
+.ordenOp{flex:1;min-height:48px;padding:8px 6px;font-size:16px;font-weight:600;border-radius:12px;border:2px solid #1f4fa3;background:#fff;color:#1f4fa3}
+.ordenOp.on{background:#1f4fa3;color:#fff}
+.ordList{margin-top:8px}
+.ordItem{display:flex;align-items:center;gap:8px;min-height:56px;padding:6px 0;border-bottom:1px solid #eee;background:#fff}
+.ordItem:last-child{border-bottom:0}
+.ordItem.dragging{background:#e8eef8;box-shadow:0 6px 16px rgba(0,0,0,.2);border-radius:10px;position:relative;z-index:5}
+.ordGrip{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:44px;min-height:48px;font-size:22px;color:#1f4fa3;touch-action:none;user-select:none;cursor:grab}
+.ordTxt{flex:1;min-width:0}
+.ordTxt b{display:block}
+.ordTxt .muted{display:block;font-size:14px}
+.ordFlechas{display:flex;gap:4px;flex:0 0 auto}
+.ordFl{width:44px;min-height:44px;font-size:20px;font-weight:700;border-radius:10px;border:1px solid #1f4fa3;background:#fff;color:#1f4fa3}
+.ordFl[disabled]{opacity:.3}
+.ordSent{display:block;margin-top:4px;min-height:36px;padding:4px 10px;font-size:14px;border-radius:10px;border:1px solid #999;background:#fff;color:#333}
